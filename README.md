@@ -67,6 +67,19 @@ uv run python -m src.main_cli example create-note --title "hello"   # CLI comman
 uv run fastapi dev                                                  # GET /example/notes (read replica)
 ```
 
+**Outbox demo.** `CreateNote` also enqueues the `note_created` task
+(`src/modules/example/application/tasks.py`) through `TaskOutboxRepository`, in the same
+transaction as the note. The task row in `outbox_task_outbox` exists only if the note was
+committed, and it is handed to the dispatcher only after the commit:
+
+```bash
+docker compose exec postgres psql -U username -d project_template \
+  -c "select task_name, payload, processed_at from outbox_task_outbox"
+```
+
+The dispatcher (`src/modules/outbox/infra/transport/queue/dispatcher.py`) only logs for now.
+Publishing to a real queue and the worker that runs the tasks are left for each project.
+
 ## Commands
 
 ```bash

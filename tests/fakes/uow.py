@@ -2,6 +2,8 @@ import uuid
 from types import TracebackType
 from typing import Any, Self
 
+from src.modules.outbox.public import TaskOutboxRepository
+
 
 class FakeWriteRepository:
     """In-memory stand-in for a BaseWriteRepository subclass."""
@@ -26,6 +28,25 @@ class FakeWriteRepository:
         return list(self.rows.values())
 
 
+class FakeTaskOutbox(FakeWriteRepository):
+    """In-memory stand-in for the outbox's TaskOutboxRepository.
+
+    `enqueue` stores {"task_name", "payload"} rows, so they are discarded on rollback too.
+    """
+
+    async def enqueue(self, fn: Any, payload: dict[str, Any] | None = None) -> dict[str, Any]:
+        task_name = getattr(fn, "task_name", None)
+        if task_name is None:
+            raise ValueError(f"{fn!r} is not decorated with @task")
+        row = {"task_name": task_name, "payload": payload or {}}
+        self.rows[uuid.uuid4()] = row
+        return row
+
+    @property
+    def enqueued(self) -> list[dict[str, Any]]:
+        return list(self.rows.values())
+
+
 class FakeUnitOfWork:
     """UnitOfWork double: hands out fake repositories and records commit/rollback.
 
@@ -39,7 +60,14 @@ class FakeUnitOfWork:
         self._snapshot: dict[type, dict[Any, Any]] = {}
 
     def repository(self, repository_type: type) -> FakeWriteRepository:
-        return self.repositories.setdefault(repository_type, FakeWriteRepository())
+        if repository_type not in self.repositories:
+            fake = (
+                FakeTaskOutbox()
+                if repository_type is TaskOutboxRepository
+                else FakeWriteRepository()
+            )
+            self.repositories[repository_type] = fake
+        return self.repositories[repository_type]
 
     def get_repository(self, repository_type: type) -> Any:
         return self.repository(repository_type)

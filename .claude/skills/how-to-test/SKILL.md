@@ -22,6 +22,8 @@ Use `tests/fakes/`:
 - `FakeUnitOfWork`: `async with` works. `get_repository(T)` returns an in-memory `FakeWriteRepository`.
   `uow.committed` and `uow.rolled_back` record the outcome, and rows are discarded on rollback.
   To inspect state, use `uow.repository(T).rows`.
+  `uow.repository(TaskOutboxRepository)` is a `FakeTaskOutbox`: assert enqueued tasks with
+  `.enqueued` (see `tests/unit/modules/example/application/test_create_note.py`).
 - `FakeHttpTransport(text=..., status_code=..., fail=...)` or `FakeHttpTransport.from_fixture("<m>/...")`.
   Pass it to the real module transport so the parsing gets tested too.
 - `FakeBlobStorage(error=None)`: uploads land in `.blobs[(bucket, path)]`.

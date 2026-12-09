@@ -9,7 +9,9 @@ from dotenv import dotenv_values
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncEngine
 
+from src.modules.example.application.tasks import note_created
 from src.modules.example.infra.database.models import NoteModel
+from src.modules.outbox.infra.database.models.task_outbox import TaskOutboxModel
 
 PROJECT_ROOT = Path(__file__).resolve().parents[4]
 
@@ -41,12 +43,17 @@ class TestCreateNoteCli:
         assert exit_code == 0, output
         async with database.connect() as conn:
             rows = (await conn.execute(select(NoteModel))).all()
+            tasks = (await conn.execute(select(TaskOutboxModel))).all()
         try:
             assert [row.title for row in rows] == ["hello"]
             assert str(rows[0].id) in output
+            assert [(t.task_name, t.payload) for t in tasks] == [
+                (note_created.task_name, {"note_id": str(rows[0].id)})
+            ]
         finally:
             async with database.begin() as conn:
                 await conn.execute(delete(NoteModel))
+                await conn.execute(delete(TaskOutboxModel))
 
     async def test_empty_title_exits_with_error(self, database: AsyncEngine) -> None:
         exit_code, output = await run_cli("example", "create-note", "--title", " ")
