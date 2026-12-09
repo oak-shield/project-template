@@ -1,0 +1,278 @@
+[project]
+name = "project-template"
+version = "0.1.0"
+description = "Modular monolith template: FastAPI + Typer, SQLAlchemy async, dependency-injector"
+readme = "README.md"
+requires-python = ">=3.13"
+dependencies = [
+    "alembic>=1.18.4",
+    "asyncpg>=0.30",
+    "dependency-injector>=4.49.0",
+    "fastapi[standard]>=0.136.3",
+    "google-cloud-storage>=3.12.1",
+    "httpx>=0.28.1",
+    "protobuf>=7.35.1",
+    "pydantic>=2",
+    "pydantic-settings>=2.13.1",
+    "sqlalchemy>=2.0.49",
+    "typer>=0.24.1",
+]
+
+[dependency-groups]
+dev = [
+    "deptry>=0.25.1",
+    "import-linter>=2.17",
+    "mutmut>=2.5,<3",
+    "mypy>=2.1.0",
+    "pre-commit>=4.5.1",
+    "ruff>=0.15.9",
+    "vulture>=2.16",
+]
+test = [
+    "pytest>=9.0.2",
+    "pytest-asyncio>=1.3.0",
+    "httpx>=0.27",
+]
+
+[tool.uv]
+# `uv sync` / `uv run` install dev + test tools, so `make check` always works.
+default-groups = ["dev", "test"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py313"
+
+[tool.ruff.lint]
+select = [
+    "E", "F", "W",
+    "I",
+    "B",
+    "C4",
+    "UP",
+    "ARG",
+    "SIM",
+    "PTH",
+    "RET",
+    "RUF",
+    "T20",
+]
+ignore = [
+    "E501",
+    "B008",
+    # TODO(harness): migrate shared TypeVars (ModelType, T) to PEP 695 syntax, then drop these.
+    "UP046",
+    "UP047",
+]
+
+[tool.ruff.format]
+quote-style = "double"
+indent-style = "space"
+
+[tool.ruff.lint.isort]
+known-first-party = ["src"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**/*.py" = ["ARG", "S101", "T20"]
+".claude/hooks/*.py" = ["T20"]  # hooks talk to Claude Code through stdout
+
+[tool.mypy]
+strict = true
+python_version = "3.13"
+packages = ["src"]
+plugins = ["pydantic.mypy"]
+
+[[tool.mypy.overrides]]
+module = ["dependency_injector.*", "google.*"]
+ignore_missing_imports = true
+
+# TODO(harness): typing debt. Strict mode is enforced everywhere except these modules.
+# Remove a module from this list as soon as it type-checks; never add new ones.
+[[tool.mypy.overrides]]
+module = [
+    "src.config.settings",
+    "src.infra.database.repositories.mixin.read.soft_delete",
+    "src.infra.database.repositories.mixin.write.soft_delete",
+    "src.infra.database.repository_registry",
+    "src.infra.database.session",
+    "src.infra.database.unit_of_work",
+    "src.infra.transports.blob_storage.adapters.gcp_storage",
+    "src.infra.transports.http.ports.response",
+    "src.main_api",
+    "src.main_cli",
+    "src.modules.outbox.application.decorator",
+    "src.modules.outbox.infra.database.models.task_outbox",
+]
+ignore_errors = true
+
+# ---- Architecture contracts (harness) ---------------------------------------
+# Rules are explained in docs/architecture.md. Run with `make arch`.
+[tool.importlinter]
+root_package = "src"
+
+[[tool.importlinter.contracts]]
+id = "kernel-pure"
+name = "src.types is the kernel: it imports nothing from the application"
+type = "forbidden"
+source_modules = ["src.types"]
+forbidden_modules = ["src.infra", "src.modules", "src.config"]
+broken_contract_guidance = """
+src.types must stay dependency-free (Result, ApplicationError, error_handler).
+Fix: move the code that needs infra/modules into src/infra or into the module itself,
+or invert the dependency with a Protocol declared in src.types.
+"""
+
+[[tool.importlinter.contracts]]
+id = "infra-agnostic"
+name = "Shared infra (src.infra) knows nothing about business modules"
+type = "forbidden"
+source_modules = ["src.infra"]
+forbidden_modules = ["src.modules"]
+broken_contract_guidance = """
+src.infra is shared by every module and must not depend on any of them.
+Fix: expose a generic hook in src.infra (e.g. register_after_commit, a Protocol,
+a factory parameter) and let the module plug into it from its container.py.
+Wiring between infra and modules belongs in src/appcontainer.py (composition root).
+"""
+
+[[tool.importlinter.contracts]]
+id = "modules-independent"
+name = "Business modules are independent of each other"
+type = "independence"
+modules = ["src.modules.*"]
+ignore_imports = [
+    # The outbox is cross-cutting: its public surface may be used by any module.
+    "src.modules.** -> src.modules.outbox.public",
+]
+# It's a permission, not a known violation: don't fail while no module uses it yet.
+unmatched_ignore_imports_alerting = "none"
+broken_contract_guidance = """
+A module imported another module's internals.
+Fix: only `src.modules.outbox.public` may be imported across modules. For anything else,
+receive it by dependency injection: declare a providers.Dependency() in your module's
+container.py and wire it in src/appcontainer.py.
+"""
+
+[[tool.importlinter.contracts]]
+id = "module-layers"
+name = "Layers inside each module: container > public > presentation > application > infra"
+type = "layers"
+containers = ["src.modules.example", "src.modules.outbox"]
+layers = ["container", "(public)", "(presentation)", "application", "infra"]
+broken_contract_guidance = """
+A lower layer imported a higher one. Allowed direction (top may import bottom):
+container.py -> public.py -> presentation/ -> application/ -> infra/.
+Fix: infra must not import application; application must not import presentation;
+nobody but src/appcontainer.py imports container.py. Pass the dependency in through
+the constructor and let container.py build it.
+New module? Add it to `containers` here (the new-module skill does this).
+"""
+
+# ---- Dependency hygiene (weekly, informative) -------------------------------
+[tool.deptry]
+known_first_party = ["src"]
+# Used at runtime as drivers/pins, never imported directly:
+[tool.deptry.per_rule_ignores]
+DEP002 = ["asyncpg", "protobuf"]  # asyncpg: SQLAlchemy URL driver; protobuf: google-cloud pin
+
+# ---- Mutation testing (weekly, informative) ---------------------------------
+# mutmut 2.x on purpose: 3.x rejects a top-level package literally named `src`.
+[tool.mutmut]
+paths_to_mutate = "src/modules/example/application/,src/modules/outbox/application/"
+runner = "python -m pytest tests/unit -x -q -p no:cacheprovider"
+tests_dir = "tests/unit/"
+
+[tool.pytest.ini_options]
+pythonpath = [".", "src"]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "session"
+asyncio_default_test_loop_scope = "session"
+
+[tool.fastapi]
+entrypoint = "src.main_api:app"
+
+
+[tool.alembic]
+
+# path to migration scripts.
+# this is typically a path given in POSIX (e.g. forward slashes)
+# format, relative to the token %(here)s which refers to the location of this
+# ini file
+script_location = "%(here)s/alembic"
+
+# template used to generate migration file names; The default value is %%(rev)s_%%(slug)s
+# Uncomment the line below if you want the files to be prepended with date and time
+# see https://alembic.sqlalchemy.org/en/latest/tutorial.html#editing-the-ini-file
+# for all available tokens
+# file_template = "%%(year)d_%%(month).2d_%%(day).2d_%%(hour).2d%%(minute).2d-%%(rev)s_%%(slug)s"
+# Or organize into date-based subdirectories (requires recursive_version_locations = true)
+# file_template = "%%(year)d/%%(month).2d/%%(day).2d_%%(hour).2d%%(minute).2d_%%(second).2d_%%(rev)s_%%(slug)s"
+
+# additional paths to be prepended to sys.path. defaults to the current working directory.
+prepend_sys_path = [
+    "."
+]
+
+# timezone to use when rendering the date within the migration file
+# as well as the filename.
+# If specified, requires the tzdata library which can be installed by adding
+# `alembic[tz]` to the pip requirements.
+# string value is passed to ZoneInfo()
+# leave blank for localtime
+# timezone =
+
+# max length of characters to apply to the "slug" field
+# truncate_slug_length = 40
+
+# set to 'true' to run the environment during
+# the 'revision' command, regardless of autogenerate
+# revision_environment = false
+
+# set to 'true' to allow .pyc and .pyo files without
+# a source .py file to be detected as revisions in the
+# versions/ directory
+# sourceless = false
+
+# version location specification; This defaults
+# to <script_location>/versions.  When using multiple version
+# directories, initial revisions must be specified with --version-path.
+# version_locations = [
+#    "%(here)s/alembic/versions",
+#    "%(here)s/foo/bar"
+# ]
+
+
+# set to 'true' to search source files recursively
+# in each "version_locations" directory
+# new in Alembic version 1.10
+# recursive_version_locations = false
+
+# the output encoding used when revision files
+# are written from script.py.mako
+# output_encoding = "utf-8"
+
+# This section defines scripts or Python functions that are run
+# on newly generated revision scripts.  See the documentation for further
+# detail and examples
+# [[tool.alembic.post_write_hooks]]
+# format using "black" - use the console_scripts runner,
+# against the "black" entrypoint
+# name = "black"
+# type = "console_scripts"
+# entrypoint = "black"
+# options = "-l 79 REVISION_SCRIPT_FILENAME"
+#
+# [[tool.alembic.post_write_hooks]]
+# lint with attempts to fix using "ruff" - use the module runner, against the "ruff" module
+# name = "ruff"
+# type = "module"
+# module = "ruff"
+# options = "check --fix REVISION_SCRIPT_FILENAME"
+#
+# [[tool.alembic.post_write_hooks]]
+# Alternatively, use the exec runner to execute a binary found on your PATH
+# name = "ruff"
+# type = "exec"
+# executable = "ruff"
+# options = "check --fix REVISION_SCRIPT_FILENAME"
+

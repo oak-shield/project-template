@@ -1,0 +1,40 @@
+# Harness · sensors run at commit time. Map: docs/harness.md
+repos:
+  - repo: https://github.com/astral-sh/ruff-pre-commit
+    rev: v0.15.9
+    hooks:
+      - id: ruff-check
+        name: "sensor: ruff check"
+        args: [--fix]
+      - id: ruff-format
+        name: "sensor: ruff format"
+
+  - repo: local
+    hooks:
+      - id: mypy
+        name: "sensor: mypy (strict, see [tool.mypy] overrides for typing debt)"
+        entry: uv run mypy
+        language: system
+        pass_filenames: false
+        types: [python]
+
+      - id: import-linter
+        name: "sensor: import-linter (architecture contracts)"
+        entry: uv run lint-imports
+        language: system
+        pass_filenames: false
+        types: [python]
+
+      - id: architecture-tests
+        name: "sensor: architecture tests (tests/architecture)"
+        entry: uv run pytest tests/architecture -q
+        language: system
+        pass_filenames: false
+        files: ^(src/|tests/architecture/|\.env\.example$)
+
+      - id: alembic-check
+        name: "sensor: alembic check (models match migrations)"
+        entry: uv run alembic -x env_file=.env check
+        language: system
+        pass_filenames: false
+        files: ^(alembic/|src/modules/.*/infra/database/models/)

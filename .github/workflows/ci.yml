@@ -1,0 +1,64 @@
+# Harness · sensors run on every PR. Map: docs/harness.md
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  fast:
+    name: "sensors: fast (make check)"
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+      - run: uv sync --locked
+      - run: make -k check
+
+  integration:
+    name: "sensors: integration (migrations + integration + e2e)"
+    needs: fast
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: username
+          POSTGRES_PASSWORD: password
+          POSTGRES_DB: project_template_test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U username -d project_template_test"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+      gcs:
+        image: floci/floci-gcp:latest
+        ports: ["4588:4588"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+      - run: uv sync --locked
+      - name: Write .env.test
+        run: |
+          cat > .env.test <<'ENV'
+          DATABASE_URL="postgresql+asyncpg://username:password@localhost:5432/project_template_test"
+          READ_DATABASE_URL="postgresql+asyncpg://username:password@localhost:5432/project_template_test"
+          STORAGE_EMULATOR_HOST="http://localhost:4588"
+          ENV
+      - name: Migrations round trip (upgrade, downgrade to base, upgrade)
+        run: |
+          uv run alembic -x env_file=.env.test upgrade head
+          uv run alembic -x env_file=.env.test downgrade base
+          uv run alembic -x env_file=.env.test upgrade head
+          uv run alembic -x env_file=.env.test check
+      - run: make test-integration

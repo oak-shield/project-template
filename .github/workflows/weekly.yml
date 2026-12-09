@@ -1,0 +1,47 @@
+# Harness · continuous sensors (informative). Map: docs/harness.md
+name: "sensors: continuous (drift + mutation)"
+
+on:
+  schedule:
+    - cron: "0 9 * * 1"  # Mondays 09:00 UTC
+  workflow_dispatch:
+
+jobs:
+  drift:
+    name: dead code + dependency hygiene
+    runs-on: ubuntu-latest
+    continue-on-error: true  # informative: read the report, act on trends
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - run: uv sync --locked
+      - name: make drift
+        run: |
+          set -o pipefail
+          make drift 2>&1 | tee drift.txt
+      - if: always()
+        run: |
+          { echo '## Drift'; echo '```'; cat drift.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+
+  mutation:
+    name: mutation testing (application layer)
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - run: uv sync --locked
+      - name: make mutation
+        run: make mutation 2>&1 | tee mutation.txt
+      - if: always()
+        run: |
+          { echo '## Surviving mutants'; echo '```'; cat mutation.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - if: always()
+        run: uv run mutmut html || true
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: mutation-report
+          path: html/
+          if-no-files-found: ignore
