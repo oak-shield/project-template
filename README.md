@@ -1,5 +1,7 @@
 # project-template
 
+> 🇧🇷 [Leia em português](README.pt-BR.md)
+
 Modular monolith skeleton: Python 3.13, uv, FastAPI + Typer, SQLAlchemy async (Postgres),
 dependency-injector, Alembic, Google Cloud Storage, transactional outbox.
 It ships with a harness for coding agents: **guides** that steer the agent before it acts and
