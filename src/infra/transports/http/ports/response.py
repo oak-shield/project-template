@@ -8,18 +8,20 @@ class TransportResponse:
     status_code: int
     headers: dict[Any, Any]
     text: str
+    content: bytes
 
     def json(self) -> Any:
         return json.loads(self.text)
 
     @property
     def bytes(self) -> bytes:
-        return self.text.encode()
+        """The body exactly as received (a PDF stays intact; `text` is its decoded form)."""
+        return self.content
 
     def __repr__(self):
         return (
             f"<TransportResponse"
             f"status_code={self.status_code},"
             f"headers={self.headers},"
-            f"text={self.text}>"
+            f"text={self.text[:500]}>"
         )

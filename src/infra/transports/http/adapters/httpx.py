@@ -12,8 +12,12 @@ from src.types.result import Failure, Result, Success
 
 
 class HttpxTransport(HttpTransportProtocol):
-    def __init__(self, timeout: float | int = 10.0) -> None:
-        self._client = httpx.AsyncClient(timeout=timeout)
+    def __init__(
+        self,
+        timeout: float | int = 10.0,
+        transport: httpx.AsyncBaseTransport | None = None,
+    ) -> None:
+        self._client = httpx.AsyncClient(timeout=timeout, transport=transport)
 
     async def get(
         self,
@@ -31,6 +35,7 @@ class HttpxTransport(HttpTransportProtocol):
             status_code=response.status_code,
             headers=dict(response.headers),
             text=response.text,
+            content=response.content,
         )
 
         if response.is_success:
