@@ -30,8 +30,13 @@ Use `tests/fakes/`:
   To inspect state, use `uow.repository(T).rows`.
 - `FakeHttpTransport(text=..., status_code=..., fail=...)`, `FakeHttpTransport.from_fixture("<m>/x.json")`
   or `FakeHttpTransport.from_cassette("<m>/cassettes/....yaml", uri_endswith=...)` (replays one
-  recorded interaction; a non-2xx status becomes a Failure).
-  Pass it to the real module transport so the parsing gets tested too.
+  recorded interaction; a non-2xx status becomes a Failure). `.sent` records each request's
+  URL, params and headers, so assert what was asked, not only what came back.
+- `CassetteHttpTransport("<m>/cassettes/....yaml")`: replays a whole cassette, answering each
+  `get` with the interaction recorded for the same URL and query; an unrecorded request fails
+  the test (like `record_mode="none"` in e2e). For flows that make several calls (pagination).
+  Pass either fake to the real module transport so the parsing gets tested too. Bodies keep
+  their bytes (`response.content` / `.bytes`): a PDF or a zip stays intact.
 - `FakeBlobStorage(error=None)`: uploads land in `.blobs[(bucket, path)]`.
 - `FakeTaskOutbox` (`tests/fakes/outbox.py`): register it in the UoW
   (`FakeUnitOfWork(repositories={TaskOutboxRepository: outbox})`) and assert `outbox.tasks`.
