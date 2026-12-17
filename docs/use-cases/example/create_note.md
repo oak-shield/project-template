@@ -33,8 +33,8 @@ sequenceDiagram
 
 ## Failure paths
 
-- **Invalid title** (empty after trimming, or over `MAX_TITLE_LENGTH`): `Failure`, nothing is
-  written and no task is enqueued. The CLI prints the error and exits 1.
+- **Invalid title** (empty after trimming, or over `MAX_TITLE_LENGTH` characters, counted
+  after trimming): `Failure`, nothing is written and no task is enqueued. The CLI prints the error and exits 1.
 - **Database error:** the UnitOfWork rolls back the note *and* its task (they commit together or
   not at all); `@error_handler` raises `ApplicationError`, and the CLI prints it and exits 1.
 - **Dispatcher error after the commit:** logged; the note and the task row stay committed.
