@@ -1,5 +1,5 @@
 .PHONY: migrate migrate-test migration migration-test downgrade downgrade-test \
-	lint format typecheck arch test-unit test-integration test check drift mutation harness
+	lint format typecheck arch test-unit test-integration revert-check docs-check test check drift docs mutation harness
 
 # Harness map (which controls are guides, which are sensors): docs/harness.md, `make harness`.
 
@@ -27,6 +27,14 @@ test-integration:
 
 check: lint typecheck arch test-unit
 
+# TDD red step: the changed tests must fail without the change in src/, layer by layer (Stop hook, CI).
+revert-check:
+	uv run python scripts/revert_check.py
+
+# DOC-004: a use case changed but its sequence diagram didn't (Stop hook: warns; CI: blocks).
+docs-check:
+	uv run python scripts/docs.py diff
+
 # ---- SENSORS · continuous (feedback, weekly CI, informative) ----------------
 
 drift:
@@ -39,6 +47,10 @@ mutation:
 	uv run mutmut results
 
 # ---- Tools -------------------------------------------------------------------
+
+# Generate the ER diagrams (docs/modules/<m>/er.md) and the README index (ARCH-DOC-003).
+docs:
+	uv run python scripts/docs.py generate
 
 format:
 	uv run ruff check --fix .

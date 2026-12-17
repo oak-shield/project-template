@@ -2,6 +2,7 @@ import re
 import subprocess
 import sys
 
+from harness.rules import Rule
 from src.config.settings import Settings
 from tests.architecture._harness import PROJECT_ROOT, Violation, assert_no_violations
 
@@ -16,7 +17,7 @@ def test_cfg_001_settings_match_env_example() -> None:
 
     violations = [
         Violation(
-            rule="CFG-001",
+            rule=Rule.CFG_001,
             key=f"missing:{name}",
             message=f"Settings.{name} is not documented in .env.example",
             location=".env.example",
@@ -26,7 +27,7 @@ def test_cfg_001_settings_match_env_example() -> None:
         for name in sorted(fields - keys)
     ] + [
         Violation(
-            rule="CFG-001",
+            rule=Rule.CFG_001,
             key=f"unknown:{name}",
             message=f".env.example declares {name}, which is not a Settings field",
             location=".env.example",
@@ -35,7 +36,7 @@ def test_cfg_001_settings_match_env_example() -> None:
         )
         for name in sorted(keys - fields)
     ]
-    assert_no_violations("CFG-001", violations)
+    assert_no_violations(Rule.CFG_001, violations)
 
 
 def _how_to_document(name: str) -> str:
@@ -77,7 +78,7 @@ def test_cfg_002_importing_src_does_not_read_configuration() -> None:
     assert result.returncode == 0, result.stderr
     violations = [
         Violation(
-            rule="CFG-002",
+            rule=Rule.CFG_002,
             key=module,
             message=f"Importing {module} reads configuration (Settings / .env)",
             location=module.replace(".", "/") + ".py",
@@ -91,4 +92,4 @@ def test_cfg_002_importing_src_does_not_read_configuration() -> None:
         )
         for module in result.stdout.split()
     ]
-    assert_no_violations("CFG-002", violations)
+    assert_no_violations(Rule.CFG_002, violations)

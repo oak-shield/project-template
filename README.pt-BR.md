@@ -21,16 +21,16 @@ de uma pessoa revisar.
 
 | Conceito do artigo | Como foi aplicado aqui |
 |---|---|
-| **Guides** (feedforward): mostram ao agente o que é "bom" *antes* de ele agir | `CLAUDE.md` (comandos, estrutura, regras de ouro, definição de pronto; carregado em toda sessão), `docs/architecture.md` (cada regra e o motivo dela), as skills `new-module`, `new-use-case`, `new-migration` e `how-to-test` em `.claude/skills/` |
-| **Ambient affordances**: um ambiente que o agente consegue ler e usar com facilidade | a mesma estrutura em todo módulo (`container.py`, `presentation/`, `application/`, `infra/`), `Result`/`Failure` em `src/types/`, ports como `Protocol` em `src/infra/**/ports/`, test doubles em `tests/fakes/`, approved fixtures em `tests/fixtures/` e `src/modules/example` como referência funcionando |
-| **Sensors** (feedback): verificam *depois* que o agente age e devolvem algo para ele corrigir | ruff, mypy strict, contratos do import-linter, regras de arquitetura em `tests/architecture`, testes unit/integration/e2e, `alembic check`, ida e volta das migrações na CI, detecção de drift (vulture + deptry), testes de mutação (mutmut) |
-| Saída dos sensors **escrita para um LLM ler** | toda falha de arquitetura imprime `[ARCH-<ID>]` com um **Fix** (como corrigir) e um **Why** (por quê); os contratos do import-linter têm `broken_contract_guidance` |
-| **Computacional vs inferencial** | todos os sensors são computacionais: determinísticos, rápidos e baratos. Os guides são em sua maioria inferenciais (texto que o modelo interpreta). A revisão inferencial é uma **lacuna** conhecida: o `/code-review` só roda quando alguém pede |
-| **Keep quality left**: quanto mais barata a verificação, mais cedo ela roda | **edição**: hook PostToolUse `.claude/hooks/post_edit_ruff.py`. **turno**: Stop hook `.claude/hooks/stop_check.py` roda `make check`, e também `make test-integration` quando o docker está de pé. **commit**: `.pre-commit-config.yaml`. **PR**: CI `sensors: fast` e `sensors: integration`. **semanal**: CI `sensors: continuous` (drift + mutação) |
+| **Guides** (feedforward): mostram ao agente o que é "bom" *antes* de ele agir | `CLAUDE.md` (comandos, estrutura, regras de ouro, definição de pronto; carregado em toda sessão), `docs/architecture.md` (cada regra e o motivo dela), as skills `new-module`, `new-use-case`, `new-migration`, `how-to-test` e `tdd` em `.claude/skills/`, o catálogo de regras inferenciais `docs/review-rules.md`, um diagrama de sequência por use case em `docs/use-cases/` e um hook lembrete de TDD (`.claude/hooks/tdd_reminder.py`) antes de cada edição em `src/` |
+| **Ambient affordances**: um ambiente que o agente consegue ler e usar com facilidade | a mesma estrutura em todo módulo (`container.py`, `presentation/`, `application/`, `infra/`), `Result`/`Failure` em `src/types/`, ports como `Protocol` em `src/infra/**/ports/`, test doubles em `tests/fakes/`, approved fixtures e cassettes do vcrpy em `tests/fixtures/`, presenters e response models, e `src/modules/example` como referência funcionando |
+| **Sensors** (feedback): verificam *depois* que o agente age e devolvem algo para ele corrigir | ruff, mypy strict, contratos do import-linter, regras de arquitetura em `tests/architecture`, testes unit/integration/e2e, o revert check (TDD-001..003: os testes alterados precisam falhar sem a mudança, camada por camada), o docs check (DOC-004), `alembic check`, ida e volta das migrações na CI, detecção de drift (vulture + deptry), testes de mutação (mutmut) e dois revisores inferenciais acionados por label no PR |
+| Saída dos sensors **escrita para um LLM ler** | toda falha de arquitetura imprime `[ARCH-<ID>]` (ou `[TDD-<ID>]`, `[DOC-004]`) com um **Fix** (como corrigir) e um **Why** (por quê); os contratos do import-linter têm `broken_contract_guidance`. Cada id, regra e motivo fica num lugar só, o registro `harness/rules.py` |
+| **Computacional vs inferencial** | a maioria dos sensors é computacional: determinísticos, rápidos e baratos. Regras que exigem julgamento são inferenciais: o catálogo `docs/review-rules.md` (`INF-*`) é verificado por um code reviewer (Claude) com a label `code-review` no PR, e os diagramas de sequência por um doc reviewer com a label `doc-review`. Uma revisão geral fora do catálogo ainda é uma **lacuna** (`/code-review` sob demanda) |
+| **Keep quality left**: quanto mais barata a verificação, mais cedo ela roda | **edição**: hook PostToolUse `.claude/hooks/post_edit_ruff.py`. **turno**: Stop hook `.claude/hooks/stop_check.py` roda `make check`, e também `make test-integration` quando o docker está de pé, depois o revert check e o docs check. **commit**: `.pre-commit-config.yaml`. **PR**: CI `sensors: fast` e `sensors: integration`. **semanal**: CI `sensors: continuous` (drift + mutação) |
 | **Maintainability harness** | ruff, mypy strict, drift com vulture/deptry |
-| **Architecture fitness harness** (fitness functions) | contratos do import-linter (`kernel-pure`, `infra-agnostic`, `modules-independent`, `module-layers`) e as regras ARCH-MOD/MODEL/REPO/UC/CFG/TASK |
-| **Behaviour harness** | testes unitários com fakes, testes de integração e e2e contra o Postgres real e o processo real da CLI, approved fixtures e testes de mutação para achar asserções que os testes não fazem |
-| **Steering loop**: a pessoa melhora o harness | regra no `CLAUDE.md`: quando um erro aparece duas vezes, crie ou reforce um guide e/ou um sensor. Todo controle precisa estar listado em `docs/harness.md`, e o ARCH-DOC-001 falha se faltar algum |
+| **Architecture fitness harness** (fitness functions) | contratos do import-linter (`kernel-pure`, `infra-agnostic`, `modules-independent`, `module-layers`) e as regras ARCH-MOD/MODEL/REPO/UC/RES/PRES/ELT/CFG/TASK/TEST/DOC/RULE |
+| **Behaviour harness** | testes unitários com fakes, testes de integração e e2e contra o Postgres real e o processo real da CLI, approved fixtures, o revert check (TDD inside-out, provado por camada) e testes de mutação para achar asserções que os testes não fazem |
+| **Steering loop**: a pessoa melhora o harness | regra no `CLAUDE.md`: quando um erro aparece duas vezes, crie ou reforce um guide e/ou um sensor. Uma regra nova é registrada em `harness/rules.py` (o ARCH-RULE-001 confere que registro e sensors batem). Todo controle precisa estar listado em `docs/harness.md`, e o ARCH-DOC-001 falha se faltar algum |
 | **Harnessability / harness templates** | este repositório *é* um harness template para um serviço CRUD modular: tipagem forte, fronteiras de módulo explícitas e uma única composition root (`src/appcontainer.py`) dão aos sensors algo firme para verificar |
 
 ### Pares guide ↔ sensor
@@ -44,6 +44,8 @@ verificado. Um sensor sem guide faz o agente repetir o mesmo erro. Alguns exempl
 | Um use case usa `@error_handler`, retorna `Result`, recebe as dependências por injeção e tem teste unitário | skill `new-use-case` | ARCH-UC-001..005 |
 | Um módulo novo tem a estrutura padrão e está registrado no `AppContainer` | skill `new-module` | ARCH-MOD-001..003, `module-layers` |
 | As migrações batem com os models e podem ser revertidas | skill `new-migration` | `alembic check`, ida e volta na CI |
+| Mudança de comportamento vem com um teste que falha antes, camada por camada | skill `tdd`, hook `tdd_reminder.py` | revert check TDD-001..003 |
+| Um módulo partner só extrai e carrega dados brutos, como foram entregues | `docs/architecture.md`, `docs/review-rules.md` | ARCH-ELT-001/002, INF-ELT-001/002 (code review por label) |
 
 O mapa completo, com todos os controles, quando cada um roda e as lacunas conhecidas, está em
 `docs/harness.md` (`make harness` imprime ele).
@@ -56,8 +58,9 @@ O mapa completo, com todos os controles, quando cada um roda e as lacunas conhec
 3. `uv sync && docker compose up -d && make migrate && make check`.
 4. Crie seus módulos com a skill `new-module` e os use cases com `new-use-case`.
 5. Quando não precisar mais dele, apague `src/modules/example` (junto com os testes dele, as entradas em
-   `src/appcontainer.py`, `src/main_cli.py`, `src/main_api.py`, o contrato `module-layers`
-   e `[tool.mutmut]` no `pyproject.toml`) e gere uma migração que remova `example_note`.
+   `src/appcontainer.py` (o provider e o pacote em `wiring_config`), `src/main_cli.py`,
+   `src/main_api.py`, o contrato `module-layers`, `[tool.mutmut]` no `pyproject.toml` e
+   `docs/use-cases/example/`), rode `make docs` e gere uma migração que remova `example_note`.
 
 ## O módulo de exemplo
 
@@ -69,7 +72,7 @@ uv run fastapi dev                                                  # GET /examp
 ```
 
 **Demonstração do outbox.** O `CreateNote` também enfileira a task `note_created`
-(`src/modules/example/application/tasks.py`) via `TaskOutboxRepository`, na mesma transação
+(`src/modules/example/application/tasks/note_created.py`) via `TaskOutboxRepository`, na mesma transação
 da nota. A linha da task em `outbox_task_outbox` só existe se a nota foi commitada, e só é
 entregue ao dispatcher depois do commit:
 
@@ -88,4 +91,14 @@ make check              # lint + mypy + arquitetura + testes unitários (sem ban
 make test-integration   # integration + e2e (precisa do docker compose)
 make migration name=".." / make migrate
 make harness            # mapa de guides e sensors
+make docs               # regenera os diagramas ER, o índice do README e a tabela de regras
 ```
+
+## Documentação
+
+- [Arquitetura](docs/architecture.md): camadas, regras de dependência e o motivo de cada regra.
+- [Harness](docs/harness.md): os guides e sensors que mantêm o código em forma.
+- [Regras de revisão inferencial](docs/review-rules.md): as regras que só julgamento verifica.
+- Por módulo: o modelo de dados (gerado dos models) e um diagrama de sequência por use case
+  (escrito à mão, mantido em dia pelo ARCH-DOC-002 e pelo DOC-004). O índice está no
+  [README em inglês](README.md#modules) (gerado pelo `make docs`).

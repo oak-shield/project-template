@@ -1,6 +1,7 @@
 import typer
 
 from src.appcontainer import AppContainer
+from src.cli_utils import configure_logging
 from src.config.settings import create_settings
 from src.modules.example.presentation.cli import example_cli
 
@@ -9,6 +10,7 @@ def create_cli(env_file: str = ".env", container: AppContainer | None = None) ->
     if container is None:
         settings = create_settings(env_file)
         container = AppContainer()
+        configure_logging(settings.LOG_LEVEL)
         container.config.override(settings)
 
     cli = typer.Typer()

@@ -2,8 +2,6 @@ import uuid
 from types import TracebackType
 from typing import Any, Self
 
-from src.modules.outbox.public import TaskOutboxRepository
-
 
 class FakeWriteRepository:
     """In-memory stand-in for a BaseWriteRepository subclass."""
@@ -17,6 +15,9 @@ class FakeWriteRepository:
         self.rows[model.id] = model
         return model
 
+    async def add_all(self, models: list[Any]) -> list[Any]:
+        return [await self.create(model) for model in models]
+
     async def update(self, model: Any) -> Any:
         self.rows[model.id] = model
         return model
@@ -25,25 +26,6 @@ class FakeWriteRepository:
         return self.rows.get(id)
 
     async def list(self) -> list[Any]:
-        return list(self.rows.values())
-
-
-class FakeTaskOutbox(FakeWriteRepository):
-    """In-memory stand-in for the outbox's TaskOutboxRepository.
-
-    `enqueue` stores {"task_name", "payload"} rows, so they are discarded on rollback too.
-    """
-
-    async def enqueue(self, fn: Any, payload: dict[str, Any] | None = None) -> dict[str, Any]:
-        task_name = getattr(fn, "task_name", None)
-        if task_name is None:
-            raise ValueError(f"{fn!r} is not decorated with @task")
-        row = {"task_name": task_name, "payload": payload or {}}
-        self.rows[uuid.uuid4()] = row
-        return row
-
-    @property
-    def enqueued(self) -> list[dict[str, Any]]:
         return list(self.rows.values())
 
 
@@ -60,14 +42,7 @@ class FakeUnitOfWork:
         self._snapshot: dict[type, dict[Any, Any]] = {}
 
     def repository(self, repository_type: type) -> FakeWriteRepository:
-        if repository_type not in self.repositories:
-            fake = (
-                FakeTaskOutbox()
-                if repository_type is TaskOutboxRepository
-                else FakeWriteRepository()
-            )
-            self.repositories[repository_type] = fake
-        return self.repositories[repository_type]
+        return self.repositories.setdefault(repository_type, FakeWriteRepository())
 
     def get_repository(self, repository_type: type) -> Any:
         return self.repository(repository_type)

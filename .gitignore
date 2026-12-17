@@ -215,3 +215,4 @@ html/
 # Claude Code (local)
 .claude/settings.local.json
 .claude/hooks/.stop_attempts
+.claude/hooks/.no_behaviour_change

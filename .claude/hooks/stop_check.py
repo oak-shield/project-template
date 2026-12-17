@@ -6,7 +6,10 @@ Claude may only finish a turn that touched code when the sensors pass.
 1. Skip when the working tree has no relevant changes (pure conversation turns).
 2. `make check` (lint, mypy, architecture, unit tests; no database).
 3. `make test-integration` too, when the compose Postgres is healthy; otherwise a warning.
-4. On failure: block the stop and hand Claude the tail of the output.
+4. When everything is green: the revert check (scripts/revert_check.py, unit scope): changed
+   tests must fail without the change in src/ (TDD red step); then DOC-004
+   (scripts/docs.py diff --strict): a changed use case needs its sequence diagram updated.
+5. On failure: block the stop and hand Claude the tail of the output.
    After MAX_BLOCKS consecutive blocks, let the turn end and tell the human.
 """
 
@@ -19,6 +22,7 @@ MAX_BLOCKS = 3
 TAIL_LINES = 60
 RELEVANT = (".py", "pyproject.toml", "uv.lock", ".env.example", "Makefile")
 RELEVANT_DIRS = ("alembic/", "src/", "tests/")
+REFACTOR_MARKER = ".claude/hooks/.no_behaviour_change"
 
 
 def sh(cmd: list[str], cwd: Path, timeout: int = 900) -> subprocess.CompletedProcess[str]:
@@ -71,6 +75,8 @@ def main() -> int:
     counter = project / ".claude/hooks/.stop_attempts"
 
     if not has_relevant_changes(project):
+        # The refactor declaration lives as long as the uncommitted change it describes.
+        (project / REFACTOR_MARKER).unlink(missing_ok=True)
         return 0
 
     failures: list[str] = []
@@ -93,6 +99,24 @@ def main() -> int:
         notes.append(
             "integration/e2e tests skipped: Postgres is not up (run `docker compose up -d`)."
         )
+
+    if not failures:
+        revert = sh(
+            ["uv", "run", "--quiet", "python", "scripts/revert_check.py", "--scope", "unit"],
+            project,
+        )
+        if revert.returncode == 1:
+            failures.append(revert.stdout.strip())
+        elif revert.stdout.strip():
+            notes.append(revert.stdout.strip())
+
+        docs = sh(
+            ["uv", "run", "--quiet", "python", "scripts/docs.py", "diff", "--strict"], project
+        )
+        if docs.returncode == 1:
+            failures.append(docs.stdout.strip())
+        elif docs.stdout.strip():
+            notes.append(docs.stdout.strip())
 
     if not failures:
         counter.unlink(missing_ok=True)

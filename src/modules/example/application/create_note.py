@@ -1,5 +1,5 @@
 from src.infra.database.unit_of_work import UnitOfWork
-from src.modules.example.application.tasks import note_created
+from src.modules.example.application.tasks.note_created import note_created
 from src.modules.example.infra.database.models import NoteModel
 from src.modules.example.infra.database.repositories.note import NoteWriteRepository
 from src.modules.outbox.public import TaskOutboxRepository
@@ -25,7 +25,7 @@ class CreateNote:
             notes = uow.get_repository(NoteWriteRepository)
             note = await notes.create(NoteModel(title=title))
 
-            # Outbox: the task is persisted in this same transaction and only dispatched
+            # Outbox: enqueued in the same UoW as the note (ARCH-TASK-004) and dispatched only
             # after the commit, so it never runs for a note that was rolled back.
             outbox = uow.get_repository(TaskOutboxRepository)
             await outbox.enqueue(note_created, payload={"note_id": str(note.id)})

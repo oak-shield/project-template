@@ -16,44 +16,83 @@ description: How tests are organised here (unit / integration / e2e / architectu
 
 `asyncio_mode = "auto"`: write `async def test_...` with no marker.
 
-## Unit tests: fakes, no I/O
+## Test paths mirror `src/`
+
+`tests/<kind>/modules/<m>/<layer>/...` mirrors `src/modules/<m>/<layer>/...` (layer = `infra`,
+`application`, `presentation`; presentation also has e2e in `tests/e2e/modules/<m>/`). The revert check (TDD-003)
+uses the path to know which layer a test proves, so a test in the wrong folder doesn't count.
+
+## Unit tests: fakes, no I/O, no mocks
 
 Use `tests/fakes/`:
 - `FakeUnitOfWork`: `async with` works. `get_repository(T)` returns an in-memory `FakeWriteRepository`.
   `uow.committed` and `uow.rolled_back` record the outcome, and rows are discarded on rollback.
   To inspect state, use `uow.repository(T).rows`.
-  `uow.repository(TaskOutboxRepository)` is a `FakeTaskOutbox`: assert enqueued tasks with
-  `.enqueued` (see `tests/unit/modules/example/application/test_create_note.py`).
-- `FakeHttpTransport(text=..., status_code=..., fail=...)` or `FakeHttpTransport.from_fixture("<m>/...")`.
+- `FakeHttpTransport(text=..., status_code=..., fail=...)`, `FakeHttpTransport.from_fixture("<m>/x.json")`
+  or `FakeHttpTransport.from_cassette("<m>/cassettes/....yaml", uri_endswith=...)` (replays one
+  recorded interaction; a non-2xx status becomes a Failure).
   Pass it to the real module transport so the parsing gets tested too.
 - `FakeBlobStorage(error=None)`: uploads land in `.blobs[(bucket, path)]`.
+- `FakeTaskOutbox` (`tests/fakes/outbox.py`): register it in the UoW
+  (`FakeUnitOfWork(repositories={TaskOutboxRepository: outbox})`) and assert `outbox.tasks`.
+- `FakeContainer` / `FakeUseCase` (`tests/fakes/cli.py`): CLI commands without a database;
+  `FakeUseCase(Success(...) | Failure(...), error=...)` records each `perform()` call.
+- `FakeSession`: for write repositories. `.added`, `.flushes`, and a real `.info` dict, so
+  `register_after_commit` callbacks can be run. `RecordingDispatcher` records outbox dispatches.
+
+No `unittest.mock` / `mocker` in `tests/unit/` (ARCH-TEST-001). If a fake is missing, add it to
+`tests/fakes/`.
 
 Assert effects (what was stored, and where), not just `is_success()`. Mutation testing
 (`make mutation`) reports assertions that are missing.
 
-## Integration (`tests/integration/conftest.py`)
+## Where fixtures live (ARCH-TEST-002)
 
-- `container`: an `AppContainer` on `.env.test`, with tables created and dropped per session.
-- `session`: each test runs inside a SAVEPOINT that is rolled back afterwards.
-  `container.session_factory` is overridden to return that session, so a UoW built from the
-  container shares it.
-- To build a UoW with specific repositories, see `tests/integration/modules/outbox/application/conftest.py`.
+Read the conftests before writing a fixture. Infrastructure (container, database, session,
+bucket, CLI runner) lives in a conftest, never in a test file, and each fixture or conftest
+helper is defined in **one** file: the conftest at the lowest directory its users share.
+A test file keeps only what is its own (a `build()`, an `invoke()`, a small query helper).
+Conftests import `src` **inside** the fixtures, never at module level: they load for every
+test, and the revert check runs tests against a partly reverted `src/` (an import error there
+stops pytest before any test runs).
+
+| Conftest | Offers |
+|---|---|
+| `tests/conftest.py` (integration + e2e, lazy: unit tests never touch it) | `settings` (`.env.test`), `container` (tables created per session; dropped after, `alembic_version` included), `database` (engine), `session` (SAVEPOINT rolled back; `container.session_factory` returns it, so a UoW from the container shares it), `read_session_factory` (sessions on the test's connection, for read repositories and setup), `storage_client` (GCS emulator) |
+| `tests/e2e/conftest.py` | `run_cli(*args, cassette=..., env=...)` (real process, vcrpy replay), `committed` (engine; empties every table after), `app`, `client` (httpx `ASGITransport`), `cli` (Typer in-process) |
+| `tests/integration/modules/outbox/application/conftest.py` | `uow_factory`: a UoW with specific repositories |
+| `tests/unit/harness/conftest.py` | throwaway git repos for the harness scripts |
+
+## Integration (`tests/integration/`)
+
+Real Postgres through `session`. Required for persistence changes: anything in
+`src/modules/<m>/infra/database/` (models, repositories) gets a test in
+`tests/integration/modules/<m>/infra/database/` that asserts the stored row (TDD-003). Example:
+`tests/integration/modules/example/infra/database/test_note.py`.
 
 ## E2E (`tests/e2e/`)
 
-- To drive the real CLI process, follow `tests/e2e/modules/example/test_create_note_cli.py`:
-  run it with `asyncio.create_subprocess_exec` and verify Postgres (`database` engine fixture).
-  If the module calls external sites, point them to a local HTTP server serving `tests/fixtures/`.
-  Clean up the committed rows.
-- For the API, use the `client` fixture (httpx `ASGITransport`).
+- The real CLI process: `await run_cli("example", "create-note", "--title", "x", cassette=..., env=...)`,
+  then verify Postgres (`committed`) and, if the command writes blobs, the GCS emulator
+  (`storage_client`). Follow `tests/e2e/modules/example/test_create_note_cli.py`.
+- For the API, use the `client` fixture (or `app` with committed rows when the route reads the
+  replica: `tests/e2e/modules/example/test_notes_api.py`).
 
 ## Approved fixtures (`tests/fixtures/<m>/`)
 
 Real external responses, each with a README that gives the origin, date and refresh command.
+External HTTP is recorded once as a **vcrpy cassette** (`tests/fixtures/<m>/cassettes/`), the
+single source for unit tests (`FakeHttpTransport.from_cassette`) and e2e (replay only,
+`record_mode="none"`: tests never reach the real site). Strip cookies and session headers
+before committing a cassette. Edited or derived cassettes (e.g. a 503 the site never sent)
+are marked as such in the README. Layout: `tests/fixtures/<m>/README.md`, `tests/fixtures/<m>/cassettes/*.yaml`.
 When a fixture-based test fails, check whether the external format changed before you
 re-approve the fixture.
 
 ## Rules
 
+- Behaviour changes and bug fixes follow inside-out red-green-refactor: skill `tdd`. The
+  revert check (TDD-001..003) verifies that the changed tests fail without the change, layer
+  by layer.
 - A bug fix starts with a test that fails because of the bug.
 - Never weaken an assertion to make a test pass. Fix the code, or ask.

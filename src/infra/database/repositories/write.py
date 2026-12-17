@@ -9,7 +9,12 @@ from src.infra.database.data_type.model_type import ModelType
 from src.infra.database.decorators import repository_error_handler
 
 
-class BaseWriteRepository(ABC, Generic[ModelType]):
+class AppendOnlyWriteRepository(ABC, Generic[ModelType]):
+    """Writes that only add rows: create, add_all (plus reads). No update, no delete.
+
+    For raw data of partner modules (RawRecord, ARCH-ELT-002); BaseWriteRepository builds on it.
+    """
+
     def __init__(self, model_type: type[ModelType], session: AsyncSession):
         self._model_type = model_type
         self._session = session
@@ -21,15 +26,10 @@ class BaseWriteRepository(ABC, Generic[ModelType]):
         return model
 
     @repository_error_handler
-    async def update(self, model: ModelType) -> ModelType:
-        merged = await self._session.merge(model)
+    async def add_all(self, models: list[ModelType]) -> list[ModelType]:
+        self._session.add_all(models)
         await self._session.flush()
-        return merged
-
-    @repository_error_handler
-    async def delete(self, model: ModelType) -> None:
-        await self._session.delete(model)
-        await self._session.flush()
+        return models
 
     @repository_error_handler
     async def get_by_id(
@@ -48,3 +48,18 @@ class BaseWriteRepository(ABC, Generic[ModelType]):
         stmt = select(self._model_type).options(*options)
         result = await self._session.execute(stmt)
         return list(result.unique().scalars().all())
+
+
+class BaseWriteRepository(AppendOnlyWriteRepository[ModelType]):
+    """AppendOnlyWriteRepository plus update and delete."""
+
+    @repository_error_handler
+    async def update(self, model: ModelType) -> ModelType:
+        merged = await self._session.merge(model)
+        await self._session.flush()
+        return merged
+
+    @repository_error_handler
+    async def delete(self, model: ModelType) -> None:
+        await self._session.delete(model)
+        await self._session.flush()

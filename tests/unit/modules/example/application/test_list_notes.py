@@ -25,8 +25,7 @@ class TestListNotes:
 
         result = await use_case.perform()
 
-        assert result.is_success()
-        assert result.value == notes  # type: ignore[attr-defined]
+        assert result.unwrap() == notes
 
     async def test_repository_error_raises_application_error(self) -> None:
         repo = FakeNoteReadRepository(error=RuntimeError("replica down"))

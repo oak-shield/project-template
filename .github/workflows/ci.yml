@@ -44,6 +44,8 @@ jobs:
         ports: ["4588:4588"]
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0  # the revert check diffs the branch against its base
       - uses: astral-sh/setup-uv@v6
         with:
           enable-cache: true
@@ -62,3 +64,13 @@ jobs:
           uv run alembic -x env_file=.env.test upgrade head
           uv run alembic -x env_file=.env.test check
       - run: make test-integration
+      - name: "Revert check (TDD-001..003): changed tests fail without the change, layer by layer"
+        if: github.event_name == 'pull_request'
+        run: >-
+          uv run python scripts/revert_check.py --ci --scope all
+          --base "$(git merge-base origin/${{ github.base_ref }} HEAD)"
+      - name: "Docs check (DOC-004): changed use cases have their sequence diagram updated"
+        if: github.event_name == 'pull_request'
+        run: >-
+          uv run python scripts/docs.py diff --ci
+          --base "$(git merge-base origin/${{ github.base_ref }} HEAD)"
