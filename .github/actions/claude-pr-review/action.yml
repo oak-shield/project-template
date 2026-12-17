@@ -1,0 +1,88 @@
+# Harness · shared by the inferential reviewers (doc-review, code-review). Map: docs/harness.md
+#
+# Runs Claude on the pull request with a review prompt, and never reports a silent green:
+# - claude-code-action refuses to run when the calling workflow differs from the default branch
+#   (a security check, e.g. on the PR that changes it) and then reports success without
+#   reviewing; so when the workflow or this action changed, it comments "skipped" instead;
+# - after Claude runs, the step fails if no comment containing `heading` was posted.
+name: Claude PR review (inferential)
+description: Run a Claude review on the pull request and require its comment.
+
+inputs:
+  heading:
+    description: Text the review comment must contain, e.g. "Code review (inferential)".
+    required: true
+  workflow-file:
+    description: The calling workflow, e.g. .github/workflows/code-review.yml.
+    required: true
+  prompt:
+    description: What Claude reviews; it must post one comment containing `heading`.
+    required: true
+  claude-code-oauth-token:
+    description: Claude subscription token (`claude setup-token`).
+    required: true
+  github-token:
+    description: Token for gh (comments).
+    required: true
+  allowed-tools:
+    description: Tools Claude may use (read-only plus commenting).
+    required: false
+    default: "Read,Glob,Grep,Bash(git diff:*),Bash(git log:*),Bash(gh pr comment:*)"
+
+runs:
+  using: composite
+  steps:
+    - name: Is the review setup the same as on the default branch?
+      id: setup
+      shell: bash
+      env:
+        WORKFLOW: ${{ inputs.workflow-file }}
+        DEFAULT: ${{ github.event.repository.default_branch }}
+      run: |
+        echo "started=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_OUTPUT"
+        if git diff --quiet "origin/$DEFAULT" HEAD -- "$WORKFLOW" .github/actions/claude-pr-review; then
+          echo "same=true" >> "$GITHUB_OUTPUT"
+        else
+          echo "same=false" >> "$GITHUB_OUTPUT"
+        fi
+
+    - name: Say the review was skipped
+      if: steps.setup.outputs.same == 'false'
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.github-token }}
+        PR: ${{ github.event.pull_request.number }}
+        HEADING: ${{ inputs.heading }}
+        WORKFLOW: ${{ inputs.workflow-file }}
+        DEFAULT: ${{ github.event.repository.default_branch }}
+      run: |
+        gh pr comment "$PR" --body "**$HEADING: skipped.** This PR changes \`$WORKFLOW\` or \
+        \`.github/actions/claude-pr-review\`, and claude-code-action only runs a workflow \
+        identical to the one on \`$DEFAULT\` (security check). Merge it, then use the label on a \
+        later PR."
+
+    - name: Claude review
+      if: steps.setup.outputs.same == 'true'
+      uses: anthropics/claude-code-action@v1
+      env:
+        GH_TOKEN: ${{ inputs.github-token }}
+      with:
+        claude_code_oauth_token: ${{ inputs.claude-code-oauth-token }}
+        claude_args: --allowedTools "${{ inputs.allowed-tools }}"
+        prompt: ${{ inputs.prompt }}
+
+    - name: Fail if no review comment was posted
+      if: steps.setup.outputs.same == 'true'
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.github-token }}
+        PR: ${{ github.event.pull_request.number }}
+        HEADING: ${{ inputs.heading }}
+        STARTED: ${{ steps.setup.outputs.started }}
+      run: |
+        posted=$(gh api "repos/${{ github.repository }}/issues/$PR/comments" --paginate \
+          --jq '.[] | select(.created_at >= $ENV.STARTED) | select(.body | contains($ENV.HEADING)) | .id' | wc -l)
+        if [ "$posted" -eq 0 ]; then
+          echo "::error::The review posted no comment containing \"$HEADING\": it was skipped or failed silently. See the Claude review step."
+          exit 1
+        fi

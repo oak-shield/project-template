@@ -3,11 +3,12 @@ import typing
 
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from harness.rules import Rule
 from src.infra.database.models.soft_delete import SoftDeleteMixin
 from src.infra.database.repositories.mixin.read.soft_delete import ReadSoftDeleteMixin
 from src.infra.database.repositories.mixin.write.soft_delete import WriteSoftDeleteMixin
 from src.infra.database.repositories.read import BaseReadRepository
-from src.infra.database.repositories.write import BaseWriteRepository
+from src.infra.database.repositories.write import AppendOnlyWriteRepository, BaseWriteRepository
 from tests.architecture._harness import (
     Violation,
     assert_no_violations,
@@ -17,7 +18,9 @@ from tests.architecture._harness import (
     module_names,
 )
 
-BASES = (BaseWriteRepository, BaseReadRepository)
+# Every write repository inherits AppendOnlyWriteRepository (BaseWriteRepository adds update/delete).
+WRITE = AppendOnlyWriteRepository
+BASES = (WRITE, BaseReadRepository)
 
 
 def _repositories() -> list[tuple[str, type]]:
@@ -47,7 +50,7 @@ def _registered(module: str) -> set[type]:
 def _model_of(repo: type) -> type | None:
     for klass in repo.__mro__:
         for base in getattr(klass, "__orig_bases__", ()):
-            if typing.get_origin(base) in BASES:
+            if typing.get_origin(base) in (*BASES, BaseWriteRepository):
                 args = typing.get_args(base)
                 if args and isinstance(args[0], type):
                     return args[0]
@@ -62,7 +65,7 @@ def test_repo_001_public_methods_use_repository_error_handler() -> None:
                 continue
             violations.append(
                 Violation(
-                    rule="REPO-001",
+                    rule=Rule.REPO_001,
                     key=f"{module}.{repo.__name__}.{name}",
                     message=f"{repo.__name__}.{name} is missing @repository_error_handler",
                     location=location_of(fn),
@@ -71,13 +74,13 @@ def test_repo_001_public_methods_use_repository_error_handler() -> None:
                     why="repositories must raise RepositoryError, never raw SQLAlchemyError.",
                 )
             )
-    assert_no_violations("REPO-001", violations)
+    assert_no_violations(Rule.REPO_001, violations)
 
 
 def test_repo_002_write_repositories_are_registered() -> None:
     violations = [
         Violation(
-            rule="REPO-002",
+            rule=Rule.REPO_002,
             key=f"{module}.{repo.__name__}",
             message=f"{repo.__name__} is not registered in the {module} container",
             location=f"src/modules/{module}/container.py",
@@ -88,9 +91,9 @@ def test_repo_002_write_repositories_are_registered() -> None:
             why="uow.get_repository() raises 'Repository not registered' at runtime otherwise.",
         )
         for module, repo in _repositories()
-        if issubclass(repo, BaseWriteRepository) and repo not in _registered(module)
+        if issubclass(repo, WRITE) and repo not in _registered(module)
     ]
-    assert_no_violations("REPO-002", violations)
+    assert_no_violations(Rule.REPO_002, violations)
 
 
 def test_repo_003_read_and_write_repositories_have_the_right_shape() -> None:
@@ -99,15 +102,15 @@ def test_repo_003_read_and_write_repositories_have_the_right_shape() -> None:
         key = f"{module}.{repo.__name__}"
         hints = typing.get_type_hints(repo.__init__)
         annotations = {typing.get_origin(h) or h for h in hints.values()}
-        is_write = issubclass(repo, BaseWriteRepository)
+        is_write = issubclass(repo, WRITE)
 
         if repo.__name__.endswith("WriteRepository") and not is_write:
             violations.append(
                 _shape(
                     key,
                     repo,
-                    "is named *WriteRepository but does not inherit BaseWriteRepository",
-                    "inherit BaseWriteRepository.",
+                    "is named *WriteRepository but does not inherit a write base",
+                    "inherit BaseWriteRepository (or AppendOnlyWriteRepository for raw data).",
                 )
             )
         if repo.__name__.endswith("ReadRepository") and is_write:
@@ -149,12 +152,12 @@ def test_repo_003_read_and_write_repositories_have_the_right_shape() -> None:
                     "providers.Factory(..., session_factory=read_session_factory).",
                 )
             )
-    assert_no_violations("REPO-003", violations)
+    assert_no_violations(Rule.REPO_003, violations)
 
 
 def _shape(key: str, repo: type, problem: str, fix: str) -> Violation:
     return Violation(
-        rule="REPO-003",
+        rule=Rule.REPO_003,
         key=key,
         message=f"{repo.__name__} {problem}",
         location=location_of(repo),
@@ -174,7 +177,7 @@ def test_repo_004_soft_delete_mixin_requires_soft_delete_model() -> None:
             continue
         violations.append(
             Violation(
-                rule="REPO-004",
+                rule=Rule.REPO_004,
                 key=f"{module}.{repo.__name__}",
                 message=f"{repo.__name__} uses a soft-delete mixin but its model "
                 f"{getattr(model, '__name__', '?')} lacks SoftDeleteMixin",
@@ -184,4 +187,4 @@ def test_repo_004_soft_delete_mixin_requires_soft_delete_model() -> None:
                 why="the mixin queries `deleted_at`, which fails at runtime without the column.",
             )
         )
-    assert_no_violations("REPO-004", violations)
+    assert_no_violations(Rule.REPO_004, violations)

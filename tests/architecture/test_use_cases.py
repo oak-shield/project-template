@@ -4,6 +4,7 @@ import re
 import typing
 from pathlib import Path
 
+from harness.rules import Rule
 from src.types.result import Result
 from tests.architecture._harness import (
     PROJECT_ROOT,
@@ -18,7 +19,7 @@ from tests.architecture._harness import (
 )
 
 # Infra objects application code must receive by injection, never build itself.
-INFRA_CONSTRUCTOR = re.compile(r"(Repository|Transport|Adapter|Dispatcher|UnitOfWork)$")
+INFRA_CONSTRUCTOR = re.compile(r"(Repository|Transport|Adapter|Parser|Dispatcher|UnitOfWork)$")
 
 
 def _all_use_cases() -> list[tuple[str, type]]:
@@ -28,7 +29,7 @@ def _all_use_cases() -> list[tuple[str, type]]:
 def test_uc_001_perform_uses_error_handler() -> None:
     violations = [
         Violation(
-            rule="UC-001",
+            rule=Rule.UC_001,
             key=f"{module}.{uc.__name__}",
             message=f"{uc.__name__}.perform is missing @error_handler",
             location=location_of(uc.perform),
@@ -39,7 +40,7 @@ def test_uc_001_perform_uses_error_handler() -> None:
         for module, uc in _all_use_cases()
         if not getattr(uc.perform, "__harness_error_handler__", False)
     ]
-    assert_no_violations("UC-001", violations)
+    assert_no_violations(Rule.UC_001, violations)
 
 
 def test_uc_002_perform_returns_result() -> None:
@@ -51,7 +52,7 @@ def test_uc_002_perform_returns_result() -> None:
             continue
         violations.append(
             Violation(
-                rule="UC-002",
+                rule=Rule.UC_002,
                 key=f"{module}.{uc.__name__}",
                 message=f"{uc.__name__}.perform is not annotated to return Result[...]",
                 location=location_of(uc.perform),
@@ -61,7 +62,7 @@ def test_uc_002_perform_returns_result() -> None:
                 "is_success()/is_failure().",
             )
         )
-    assert_no_violations("UC-002", violations)
+    assert_no_violations(Rule.UC_002, violations)
 
 
 def test_uc_003_application_does_not_build_infra() -> None:
@@ -77,7 +78,7 @@ def test_uc_003_application_does_not_build_infra() -> None:
                     continue
                 violations.append(
                     Violation(
-                        rule="UC-003",
+                        rule=Rule.UC_003,
                         key=f"{rel(path)}:{name}",
                         message=f"application code instantiates {name}(...)",
                         location=f"{rel(path)}:{node.lineno}",
@@ -89,7 +90,7 @@ def test_uc_003_application_does_not_build_infra() -> None:
                         "UnitOfWork transaction.",
                     )
                 )
-    assert_no_violations("UC-003", violations)
+    assert_no_violations(Rule.UC_003, violations)
 
 
 def test_uc_004_use_case_has_unit_test() -> None:
@@ -103,7 +104,7 @@ def test_uc_004_use_case_has_unit_test() -> None:
             continue
         violations.append(
             Violation(
-                rule="UC-004",
+                rule=Rule.UC_004,
                 key=f"{module}.{uc.__name__}",
                 message=f"{uc.__name__} has no unit test",
                 location=rel(source),
@@ -112,7 +113,7 @@ def test_uc_004_use_case_has_unit_test() -> None:
                 why="use cases hold the business behaviour; the type checker cannot verify it.",
             )
         )
-    assert_no_violations("UC-004", violations)
+    assert_no_violations(Rule.UC_004, violations)
 
 
 def test_uc_005_use_case_is_provided_by_container() -> None:
@@ -128,7 +129,7 @@ def test_uc_005_use_case_is_provided_by_container() -> None:
             continue
         violations.append(
             Violation(
-                rule="UC-005",
+                rule=Rule.UC_005,
                 key=f"{module}.{uc.__name__}",
                 message=f"{uc.__name__} is not provided by the {module} container",
                 location=f"src/modules/{module}/container.py",
@@ -137,8 +138,33 @@ def test_uc_005_use_case_is_provided_by_container() -> None:
                 why="a use case nobody can resolve from the container is unreachable code.",
             )
         )
-    assert_no_violations("UC-005", violations)
+    assert_no_violations(Rule.UC_005, violations)
 
 
 def _snake(name: str) -> str:
     return re.sub(r"(?<!^)(?=[A-Z])", "_", name).lower()
+
+
+def test_uc_006_a_use_case_file_defines_only_its_use_case() -> None:
+    violations = []
+    for module in module_names():
+        names_by_file: dict[str, set[str]] = {}
+        for uc in use_cases(module):
+            names_by_file.setdefault(inspect.getsourcefile(uc) or "", set()).add(uc.__name__)
+        for file, use_case_names in sorted(names_by_file.items()):
+            for node in ast_of(Path(file)).body:
+                if isinstance(node, ast.ClassDef) and node.name not in use_case_names:
+                    snake = re.sub(r"(?<!^)(?=[A-Z])", "_", node.name).lower()
+                    violations.append(
+                        Violation(
+                            rule=Rule.UC_006,
+                            key=f"{module}.{node.name}",
+                            message=f"{node.name} is defined in a use case file",
+                            location=f"{rel(file)}:{node.lineno}",
+                            fix=f"move it to src/modules/{module}/application/responses/{snake}.py "
+                            "(a response model: what the use case returns).",
+                            why="a use case file holds the use case only; response models are "
+                            "its contract with presentation, one per file.",
+                        )
+                    )
+    assert_no_violations(Rule.UC_006, violations)

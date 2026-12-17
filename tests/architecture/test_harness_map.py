@@ -8,9 +8,12 @@ import re
 import tomllib
 from pathlib import Path
 
+from harness.rules import Rule
 from tests.architecture._harness import PROJECT_ROOT, Violation, assert_no_violations
 
 MAP = PROJECT_ROOT / "docs/harness.md"
+REVIEW_RULES = PROJECT_ROOT / "docs/review-rules.md"
+INF_RULE = re.compile(r"^### (INF-[A-Z]+-\d{3})\b", re.MULTILINE)
 SENSOR_SECTION = re.compile(r"^# ---- SENSORS\b")
 ANY_SECTION = re.compile(r"^# ---- ")
 TARGET = re.compile(r"^([a-z][a-z0-9-]*):")
@@ -51,9 +54,14 @@ def _sensor_targets() -> list[str]:
     return targets
 
 
+def _inferential_rules() -> list[str]:
+    """IDs of the rules the inferential code reviewer checks (docs/review-rules.md)."""
+    return INF_RULE.findall(REVIEW_RULES.read_text()) if REVIEW_RULES.is_file() else []
+
+
 def _missing(kind: str, name: str, where: str, fix: str) -> Violation:
     return Violation(
-        rule="DOC-001",
+        rule=Rule.DOC_001,
         key=f"{kind}:{name}",
         message=f"{kind} '{name}' is not in the harness map",
         location=where,
@@ -104,4 +112,23 @@ def test_doc_001_every_control_is_on_the_harness_map() -> None:
         for t in _sensor_targets()
         if f"make {t}" not in text and f"make -k {t}" not in text
     ]
-    assert_no_violations("DOC-001", violations)
+    violations += [
+        _missing(
+            "inferential rule",
+            r,
+            "docs/review-rules.md",
+            f"name {r} in the pairs table (with its guide).",
+        )
+        for r in _inferential_rules()
+        if r not in text
+    ]
+    if not _inferential_rules():
+        violations.append(
+            _missing(
+                "inferential rule catalog",
+                "docs/review-rules.md",
+                "docs/review-rules.md",
+                "create the catalog with at least one `### INF-<AREA>-NNN` rule.",
+            )
+        )
+    assert_no_violations(Rule.DOC_001, violations)

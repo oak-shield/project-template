@@ -1,0 +1,55 @@
+# Harness · inferential sensor, ON DEMAND: add the label `doc-review` to a pull request.
+# Claude compares each changed use case with its sequence diagram and comments on the PR.
+# To run it again, remove and re-add the label. Shared logic (skip detection, no silent green):
+# .github/actions/claude-pr-review. Map: docs/harness.md
+#
+# Runs on a Claude subscription (Pro/Max): needs the repository secret CLAUDE_CODE_OAUTH_TOKEN
+# (`claude setup-token`) and the label. Each run uses that account's limits.
+name: "sensors: doc review (inferential, on label)"
+
+on:
+  pull_request:
+    types: [labeled]
+
+concurrency:
+  # One group per PR *and* label: the event of another label must not cancel this review.
+  group: doc-review-${{ github.event.pull_request.number }}-${{ github.event.label.name }}
+  cancel-in-progress: true
+
+jobs:
+  doc-review:
+    if: github.event.label.name == 'doc-review'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      pull-requests: write
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0  # to diff the branch against its base
+      - uses: ./.github/actions/claude-pr-review
+        with:
+          heading: "Doc review (inferential)"
+          workflow-file: .github/workflows/doc-review.yml
+          claude-code-oauth-token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          github-token: ${{ github.token }}
+          prompt: |
+            You review documentation drift in pull request #${{ github.event.pull_request.number }}
+            of ${{ github.repository }}. Do not modify any file.
+
+            1. List the use cases this PR touches: run
+               `git diff --name-only origin/${{ github.base_ref }}...HEAD` and keep files under
+               src/modules/<m>/application/ that define a class with `perform`, plus use cases
+               whose collaborators changed (their transports, repositories or models in the
+               same module).
+            2. For each one, read the code and its hand-written sequence diagram at
+               docs/use-cases/<m>/<file>.md (CLAUDE.md and docs/architecture.md explain the
+               layers). Compare: the participants, the order of calls, every failure path (`alt`
+               blocks and the "Failure paths" section), and names, paths and storage locations.
+            3. Post exactly ONE comment with `gh pr comment ${{ github.event.pull_request.number }} --body-file -`:
+               a heading "Doc review (inferential)", then per use case either "matches the code"
+               or a list of concrete divergences (what the diagram says, what the code does, with
+               file:line) and the smallest diagram change that fixes each. Report only real
+               divergences, not style. If no use case is touched, say so in one line.

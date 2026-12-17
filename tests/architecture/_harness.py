@@ -21,6 +21,7 @@ from types import ModuleType
 
 import pytest
 
+from harness.rules import Rule
 from tests.architecture.known_gaps import KNOWN_GAPS
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
@@ -33,7 +34,7 @@ MODULES_DIR = SRC_DIR / "modules"
 
 @dataclass(frozen=True)
 class Violation:
-    rule: str
+    rule: Rule
     key: str  # stable identifier, used by KNOWN_GAPS (e.g. "example.CreateNote")
     message: str
     location: str
@@ -42,14 +43,14 @@ class Violation:
 
     def render(self) -> str:
         return (
-            f"[ARCH-{self.rule}] {self.message}\n"
+            f"[{self.rule.label}] {self.message}\n"
             f"  at {self.location}\n"
             f"  Fix: {self.fix}\n"
             f"  Why: {self.why}"
         )
 
 
-def assert_no_violations(rule: str, violations: list[Violation]) -> None:
+def assert_no_violations(rule: Rule, violations: list[Violation]) -> None:
     """Fail on violations not listed in KNOWN_GAPS, and on stale KNOWN_GAPS entries."""
     gaps = KNOWN_GAPS.get(rule, {})
     found_keys = {v.key for v in violations}
@@ -59,9 +60,9 @@ def assert_no_violations(rule: str, violations: list[Violation]) -> None:
 
     problems = [v.render() for v in unexpected]
     problems += [
-        f"[ARCH-{rule}] Known gap '{key}' is fixed (or renamed) but still listed\n"
+        f"[{rule.label}] Known gap '{key}' is fixed (or renamed) but still listed\n"
         f"  at tests/architecture/known_gaps.py\n"
-        f"  Fix: remove '{key}' from KNOWN_GAPS['{rule}'].\n"
+        f"  Fix: remove '{key}' from KNOWN_GAPS[Rule.{rule.name}].\n"
         f"  Why: the allowlist must only contain real, current debt."
         for key in stale
     ]
@@ -143,3 +144,23 @@ def container_class(module: str) -> type | None:
 
 def ast_of(path: Path) -> ast.Module:
     return ast.parse(path.read_text(), filename=str(path))
+
+
+def models_by_module() -> dict[str, list[type]]:
+    """Mapped SQLAlchemy models, grouped by the business module that defines them."""
+    from collections import defaultdict
+
+    from src.infra.database.models.base import BaseModel
+
+    import_all_src()
+    found: dict[str, list[type]] = defaultdict(list)
+    for mapper in BaseModel.registry.mappers:
+        module = module_of(mapper.class_)
+        if module is not None:
+            found[module].append(mapper.class_)
+    return found
+
+
+def module_role(module: str) -> str | None:
+    """`ROLE` declared in src/modules/<m>/__init__.py (partner, application, platform)."""
+    return getattr(importlib.import_module(f"src.modules.{module}"), "ROLE", None)

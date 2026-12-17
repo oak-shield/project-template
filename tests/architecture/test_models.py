@@ -1,14 +1,14 @@
 import importlib
 from collections import defaultdict
 
+from harness.rules import Rule
 from src.infra.database.models.base import BaseModel
 from tests.architecture._harness import (
     Violation,
     assert_no_violations,
-    import_all_src,
     location_of,
+    models_by_module,
     module_names,
-    module_of,
 )
 
 
@@ -30,19 +30,9 @@ def _module_base(module: str) -> type | None:
     return None
 
 
-def _models_by_module() -> dict[str, list[type]]:
-    import_all_src()
-    found: dict[str, list[type]] = defaultdict(list)
-    for mapper in BaseModel.registry.mappers:
-        module = module_of(mapper.class_)
-        if module is not None:
-            found[module].append(mapper.class_)
-    return found
-
-
 def test_model_001_inherits_module_base() -> None:
     violations = []
-    for module, models in _models_by_module().items():
+    for module, models in models_by_module().items():
         base = _module_base(module)
         for model in models:
             if base is not None and issubclass(model, base):
@@ -50,7 +40,7 @@ def test_model_001_inherits_module_base() -> None:
             expected = base.__name__ if base else f"{module.capitalize()}Model"
             violations.append(
                 Violation(
-                    rule="MODEL-001",
+                    rule=Rule.MODEL_001,
                     key=f"{module}.{model.__name__}",
                     message=f"{model.__name__} does not inherit from the module base {expected}",
                     location=location_of(model),
@@ -61,12 +51,12 @@ def test_model_001_inherits_module_base() -> None:
                     why="the module base gives every table the module prefix and keeps modules apart.",
                 )
             )
-    assert_no_violations("MODEL-001", violations)
+    assert_no_violations(Rule.MODEL_001, violations)
 
 
 def test_model_002_visible_to_alembic_and_prefixed() -> None:
     violations = []
-    for module, models in _models_by_module().items():
+    for module, models in models_by_module().items():
         package = importlib.import_module(f"src.modules.{module}.infra.database.models")
         exported = getattr(package, "__all__", [])
         base = _module_base(module)
@@ -78,7 +68,7 @@ def test_model_002_visible_to_alembic_and_prefixed() -> None:
             ):
                 violations.append(
                     Violation(
-                        rule="MODEL-002",
+                        rule=Rule.MODEL_002,
                         key=f"{module}.{model.__name__}.export",
                         message=f"{model.__name__} is not exported by {package.__name__}",
                         location=f"src/modules/{module}/infra/database/models/__init__.py",
@@ -90,7 +80,7 @@ def test_model_002_visible_to_alembic_and_prefixed() -> None:
             if prefix and not str(model.__tablename__).startswith(prefix):
                 violations.append(
                     Violation(
-                        rule="MODEL-002",
+                        rule=Rule.MODEL_002,
                         key=f"{module}.{model.__name__}.prefix",
                         message=f"Table '{model.__tablename__}' does not start with '{prefix}'",
                         location=location_of(model),
@@ -101,7 +91,7 @@ def test_model_002_visible_to_alembic_and_prefixed() -> None:
                         why="the prefix tells which module owns each table in the shared database.",
                     )
                 )
-    assert_no_violations("MODEL-002", violations)
+    assert_no_violations(Rule.MODEL_002, violations)
 
 
 def test_model_003_unique_table_prefix() -> None:
@@ -112,7 +102,7 @@ def test_model_003_unique_table_prefix() -> None:
             owners[base.get_table_prefix()].append(module)  # type: ignore[attr-defined]
     violations = [
         Violation(
-            rule="MODEL-003",
+            rule=Rule.MODEL_003,
             key=prefix,
             message=f"Table prefix '{prefix}' is shared by modules {mods}",
             location="src/modules/*/infra/database/models/base.py",
@@ -122,4 +112,4 @@ def test_model_003_unique_table_prefix() -> None:
         for prefix, mods in owners.items()
         if len(mods) > 1
     ]
-    assert_no_violations("MODEL-003", violations)
+    assert_no_violations(Rule.MODEL_003, violations)

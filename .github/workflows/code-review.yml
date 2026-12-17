@@ -1,0 +1,52 @@
+# Harness · inferential sensor, ON DEMAND: add the label `code-review` to a pull request.
+# Claude checks the PR against the inferential rule catalog (docs/review-rules.md).
+# To run it again, remove and re-add the label. Shared logic (skip detection, no silent green):
+# .github/actions/claude-pr-review. Map: docs/harness.md
+#
+# Runs on a Claude subscription (Pro/Max): needs the repository secret CLAUDE_CODE_OAUTH_TOKEN
+# (`claude setup-token`) and the label. Each run uses that account's limits.
+name: "sensors: code review (inferential, on label)"
+
+on:
+  pull_request:
+    types: [labeled]
+
+concurrency:
+  # One group per PR *and* label: the event of another label must not cancel this review.
+  group: code-review-${{ github.event.pull_request.number }}-${{ github.event.label.name }}
+  cancel-in-progress: true
+
+jobs:
+  code-review:
+    if: github.event.label.name == 'code-review'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      pull-requests: write
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0  # to diff the branch against its base
+      - uses: ./.github/actions/claude-pr-review
+        with:
+          heading: "Code review (inferential)"
+          workflow-file: .github/workflows/code-review.yml
+          claude-code-oauth-token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          github-token: ${{ github.token }}
+          prompt: |
+            You are the inferential code reviewer of pull request #${{ github.event.pull_request.number }}
+            of ${{ github.repository }}. Do not modify any file.
+
+            1. Read docs/review-rules.md: the catalog of rules that need judgment (no structural
+               sensor can check them). Each rule has an ID, a scope, what a violation looks like,
+               a fix and a why. CLAUDE.md and docs/architecture.md explain the layers and roles.
+            2. Run `git diff origin/${{ github.base_ref }}...HEAD`, then read the changed files in
+               each rule's scope, with as much surrounding code as you need to judge.
+            3. Post exactly ONE comment with `gh pr comment ${{ github.event.pull_request.number }} --body-file -`:
+               a heading "Code review (inferential)", then, for every rule whose scope the PR
+               touches, either "INF-...: ok" or each violation as
+               "**[INF-...]** path:line: what the code does, why it breaks the rule, the smallest fix".
+               Report only violations of rules in the catalog, never style or general advice.
+               If the PR touches no rule's scope, say so in one line.

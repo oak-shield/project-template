@@ -22,7 +22,7 @@ def example_router(container: Any) -> APIRouter:
         use_case = await container.example.list_notes()
         result = await use_case.perform()
         if result.is_failure():
-            raise HTTPException(status_code=400, detail=result.error)
-        return [NoteOut.model_validate(note) for note in result.value]
+            raise HTTPException(status_code=400, detail=result.unwrap_error())
+        return [NoteOut.model_validate(note) for note in result.unwrap()]
 
     return router

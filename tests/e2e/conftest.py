@@ -1,85 +1,106 @@
+"""E2E fixtures: the app and the CLI as a real process. Shared infra: tests/conftest.py.
+
+`src` is imported inside the fixtures (see tests/conftest.py: the revert check).
+"""
+
+from __future__ import annotations
+
+import asyncio
+import os
+import sys
+from collections.abc import AsyncIterator, Awaitable, Callable
+from pathlib import Path
+from typing import TYPE_CHECKING
+
 import pytest
 import pytest_asyncio
-from dependency_injector import providers
-from fastapi import FastAPI
+from dotenv import dotenv_values
 from httpx import ASGITransport, AsyncClient
-from sqlalchemy.ext.asyncio import AsyncSession
-from typer.testing import CliRunner
+from sqlalchemy import delete
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
-from src.appcontainer import AppContainer
-from src.config.settings import create_settings
-from src.infra.database.models.base import BaseModel
-from src.main_api import create_app
-from src.main_cli import create_cli
+from tests.conftest import ENV_FILE
 
-ENV_FILE = ".env.test"
+if TYPE_CHECKING:
+    from fastapi import FastAPI
 
+    from src.appcontainer import AppContainer
 
-@pytest.fixture(scope="session")
-async def ioc_container() -> AppContainer:
-    settings = create_settings(ENV_FILE)
-    container = AppContainer()
-    container.config.override(settings)
-    return container
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
 
-
-@pytest_asyncio.fixture(scope="session")
-async def database(ioc_container: AppContainer):
-    await ioc_container.init_resources()
-    engine = await ioc_container.engine()
-
-    async with engine.begin() as conn:
-        await conn.run_sync(BaseModel.metadata.create_all)
-
-    yield engine
-
-    async with engine.begin() as conn:
-        await conn.run_sync(BaseModel.metadata.drop_all)
-
-    await ioc_container.shutdown_resources()
+RunCli = Callable[..., Awaitable[tuple[int, str]]]
 
 
 @pytest.fixture(scope="session")
-def app(ioc_container: AppContainer) -> FastAPI:
-    return create_app(env_file=ENV_FILE, container=ioc_container)
+def app(container: AppContainer) -> FastAPI:
+    from src.main_api import create_app
 
-
-def async_session_factory(session):
-    def closure() -> AsyncSession:
-        return session
-
-    return closure
+    return create_app(env_file=ENV_FILE, container=container)
 
 
 @pytest_asyncio.fixture
-async def session(ioc_container: AppContainer, database):
-    async with database.connect() as connection:
-        transaction = await connection.begin()
-        session = AsyncSession(connection, join_transaction_mode="create_savepoint")
-        ioc_container.session_factory.override(
-            providers.Callable(async_session_factory, session=session)
-        )
-
-        try:
-            yield session
-        finally:
-            ioc_container.session_factory.reset_override()
-            await session.close()
-            await transaction.rollback()
-
-
-@pytest_asyncio.fixture
-async def client(app: FastAPI, session: AsyncSession):
+async def client(app: FastAPI, session: AsyncSession) -> AsyncIterator[AsyncClient]:
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://test") as c:
         yield c
 
 
 @pytest.fixture
-def cli(ioc_container: AppContainer, session: AsyncSession):
-    return create_cli(container=ioc_container)
+def cli(container: AppContainer, session: AsyncSession):
+    """The Typer app in-process, sharing the test session."""
+    from src.main_cli import create_cli
+
+    return create_cli(container=container)
 
 
 @pytest.fixture
-def cli_runner():
-    return CliRunner()
+def run_cli() -> RunCli:
+    """Run the CLI as a real process: `await run_cli("example", "create-note", "--title", "x")`.
+
+    `cassette`: a vcrpy cassette replayed inside the process (record_mode="none", localhost
+    passes through), so no external site is called. `env` overrides `.env.test`.
+    Returns (exit code, stdout + stderr).
+    """
+
+    async def run(
+        *args: str, cassette: Path | None = None, env: dict[str, str] | None = None
+    ) -> tuple[int, str]:
+        main = "from src.main_cli import create_cli\n"
+        if cassette is None:
+            code = main + "create_cli('.env.test')()\n"
+        else:
+            code = (
+                "import vcr\n" + main + "with vcr.VCR(record_mode='none', ignore_localhost=True)"
+                f".use_cassette({str(cassette)!r}):\n"
+                "    create_cli('.env.test')()\n"
+            )
+        process_env = {
+            **os.environ,
+            **{k: v for k, v in dotenv_values(PROJECT_ROOT / ENV_FILE).items() if v},
+            **(env or {}),
+        }
+        process = await asyncio.create_subprocess_exec(
+            sys.executable,
+            "-c",
+            code,
+            *args,
+            cwd=PROJECT_ROOT,
+            env=process_env,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.STDOUT,
+        )
+        output, _ = await process.communicate()
+        return process.returncode or 0, output.decode(errors="replace")
+
+    return run
+
+
+@pytest_asyncio.fixture
+async def committed(database: AsyncEngine) -> AsyncIterator[AsyncEngine]:
+    """The engine for a test whose process commits for real; every table is emptied after."""
+    from src.infra.database.models.base import BaseModel
+
+    yield database
+    async with database.begin() as conn:
+        for table in reversed(BaseModel.metadata.sorted_tables):
+            await conn.execute(delete(table))

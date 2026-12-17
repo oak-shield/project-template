@@ -19,6 +19,8 @@ class Settings(BaseSettings):
 
     STORAGE_EMULATOR_HOST: str = ""
 
+    LOG_LEVEL: str = "INFO"
+
 
 def create_settings(env_file: str | Path | None = None):
     if env_file is not None and not Path(env_file).is_absolute():

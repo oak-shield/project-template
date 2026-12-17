@@ -10,6 +10,12 @@ from src.modules.outbox.container import OutboxContainer
 
 
 class AppContainer(containers.DeclarativeContainer):
+    # Packages whose functions receive providers via @inject + Provide["..."] (outbox tasks,
+    # one per file). ARCH-TASK-003 checks every task is wired and every Provide path resolves.
+    wiring_config = containers.WiringConfiguration(
+        packages=["src.modules.example.application.tasks"],
+    )
+
     config = providers.Singleton(Settings)
 
     engine = providers.Resource(

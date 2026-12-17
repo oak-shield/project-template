@@ -2,6 +2,7 @@ import tomllib
 
 from dependency_injector import providers
 
+from harness.rules import Rule
 from src.appcontainer import AppContainer
 from tests.architecture._harness import (
     MODULES_DIR,
@@ -10,6 +11,7 @@ from tests.architecture._harness import (
     assert_no_violations,
     container_class,
     module_names,
+    module_role,
 )
 
 REQUIRED = ("container.py", "application", "infra")
@@ -18,7 +20,7 @@ REQUIRED = ("container.py", "application", "infra")
 def test_mod_001_module_skeleton() -> None:
     violations = [
         Violation(
-            rule="MOD-001",
+            rule=Rule.MOD_001,
             key=f"{module}.{entry}",
             message=f"Module '{module}' is missing '{entry}'",
             location=f"src/modules/{module}/",
@@ -32,7 +34,7 @@ def test_mod_001_module_skeleton() -> None:
         for entry in REQUIRED
         if not (MODULES_DIR / module / entry).exists()
     ]
-    assert_no_violations("MOD-001", violations)
+    assert_no_violations(Rule.MOD_001, violations)
 
 
 def test_mod_002_container_registered_in_app_container() -> None:
@@ -48,7 +50,7 @@ def test_mod_002_container_registered_in_app_container() -> None:
             continue
         violations.append(
             Violation(
-                rule="MOD-002",
+                rule=Rule.MOD_002,
                 key=module,
                 message=f"{cls.__name__} is not registered in AppContainer",
                 location=f"src/modules/{module}/container.py",
@@ -59,7 +61,7 @@ def test_mod_002_container_registered_in_app_container() -> None:
                 why="an unregistered module container is dead code: nothing can reach its use cases.",
             )
         )
-    assert_no_violations("MOD-002", violations)
+    assert_no_violations(Rule.MOD_002, violations)
 
 
 def test_mod_003_module_covered_by_layers_contract() -> None:
@@ -73,7 +75,7 @@ def test_mod_003_module_covered_by_layers_contract() -> None:
     }
     violations = [
         Violation(
-            rule="MOD-003",
+            rule=Rule.MOD_003,
             key=module,
             message=f"Module '{module}' is not checked by the 'module-layers' import contract",
             location="pyproject.toml [tool.importlinter] id = module-layers",
@@ -83,4 +85,25 @@ def test_mod_003_module_covered_by_layers_contract() -> None:
         for module in module_names()
         if f"src.modules.{module}" not in layered
     ]
-    assert_no_violations("MOD-003", violations)
+    assert_no_violations(Rule.MOD_003, violations)
+
+
+ROLES = ("partner", "application", "platform")
+
+
+def test_mod_004_module_declares_its_role() -> None:
+    violations = [
+        Violation(
+            rule=Rule.MOD_004,
+            key=module,
+            message=f"module '{module}' does not declare its ROLE ({role!r})",
+            location=f"src/modules/{module}/__init__.py",
+            fix=f'declare ROLE = "<one of {", ".join(ROLES)}>" in src/modules/{module}/__init__.py '
+            "(docs/architecture.md, Partner modules and ELT).",
+            why="a partner module (external provider) only extracts and loads raw data; the "
+            "ELT rules (ARCH-ELT-*) apply by role.",
+        )
+        for module in module_names()
+        if (role := module_role(module)) not in ROLES
+    ]
+    assert_no_violations(Rule.MOD_004, violations)
