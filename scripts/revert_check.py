@@ -1,8 +1,12 @@
 #!/usr/bin/env python3
-"""Harness · **sensor** (feedback, computational) · TDD-001..003: the revert check.
+"""Harness · **sensor** (feedback, computational) · TDD-001..004: the revert check.
 
 TDD's red step, checked after the fact: the tests you changed must FAIL without your change
 in src/. A test that also passes on the old code doesn't prove the new behaviour.
+
+TDD-004: shared code and entrypoints (src/infra, src/types, src/config, src/main_*.py,
+src/cli_utils.py), one file at a time: with only that file back at the base, some changed test
+must fail. New files, pure deletions and wiring are exempt. Locally it warns; with --ci it blocks.
 
 TDD-003 (inside-out): the same, one layer at a time. For each module layer you changed
 (infra, application, presentation), only that layer goes back to the base, and its own tests
@@ -21,7 +25,7 @@ Exit: 0 ok (notes on stdout), 1 violation ([TDD-*] with Fix/Why), 2 the check it
 Escape hatches for a pure refactor (no behaviour change):
   local: .claude/hooks/.no_behaviour_change with the reason (git-ignored, removed by the Stop
          hook once the tree is clean);
-  CI:    a commit trailer `Refactor: no behaviour change`.
+  CI:    a commit trailer `Refactor: no behaviour change` (skips the whole check, TDD-001..004).
 """
 
 from __future__ import annotations
@@ -49,6 +53,8 @@ UNTRACKED_EXTRAS = (".env.test",)
 TAIL_LINES = 30
 LAYERS = ("infra", "application", "presentation")
 PERSISTENCE = "infra/database"  # a sub-layer of infra, proven only by integration tests
+# Composition only: no behaviour of their own to prove (TDD-004).
+WIRING = ("__init__.py", "appcontainer.py", "container.py", "public.py")
 
 
 def git(root: Path, *args: str) -> str:
@@ -74,8 +80,8 @@ def is_test_file(path: str, scope: tuple[str, ...]) -> bool:
 
 
 def src_layer(path: str) -> str | None:
-    """'example/application' for src/modules/example/application/x.py, 'example/infra/database'
-    for models and repositories; None for wiring and shared code."""
+    """'example/application' for src/modules/example/application/x.py, 'example/infra/database' for models and
+    repositories; None for wiring and shared code."""
     parts = Path(path).parts
     if len(parts) >= 5 and parts[:2] == ("src", "modules") and parts[3] in LAYERS:
         if parts[-1] == "__init__.py":
@@ -150,11 +156,21 @@ def run_in_worktree(
         git(root, "worktree", "prune")
 
 
+def _declares_refactor(root: Path, base: str) -> bool:
+    """A commit of the branch carries the refactor trailer (the CI escape hatch)."""
+    messages = git(root, "log", "--format=%B", f"{base}..HEAD")
+    return any(line.strip() == TRAILER for line in messages.splitlines())
+
+
 def check(root: Path, base: str, scope: tuple[str, ...], ci: bool) -> tuple[int, list[str]]:
     marker = root / MARKER
     if not ci and marker.is_file():
         reason = marker.read_text().strip() or "(no reason given)"
         return 0, [f"revert check skipped, declared no behaviour change: {reason}"]
+    # Same as the local marker: a declared refactor skips the whole check. Moving code changes
+    # the tests' imports, and those tests pass on the old code too (TDD-001 would block).
+    if ci and _declares_refactor(root, base):
+        return 0, [f"revert check skipped: a commit declares '{TRAILER}'."]
 
     present, deleted = changed_paths(root, base)
     src_changes = sorted(p for p in present | deleted if p.startswith("src/"))
@@ -168,9 +184,6 @@ def check(root: Path, base: str, scope: tuple[str, ...], ci: bool) -> tuple[int,
                 f"revert check: src/ changed but no test in {', '.join(scope)} changed. "
                 "If this changes behaviour, start with a test that fails (skill `tdd`)."
             ]
-        trailers = git(root, "log", "--format=%B", f"{base}..HEAD")
-        if any(line.strip() == TRAILER for line in trailers.splitlines()):
-            return 0, [f"revert check skipped: a commit declares '{TRAILER}'."]
         return 1, [
             violation(
                 Rule.TDD_002,
@@ -186,6 +199,7 @@ def check(root: Path, base: str, scope: tuple[str, ...], ci: bool) -> tuple[int,
     if code == 2:
         return code, messages
     problems = layer_check(root, base, present, deleted, tests)
+    problems += shared_file_check(root, base, present, deleted, tests)
     if problems and ci:
         return 1, messages + problems
     if problems:
@@ -267,6 +281,52 @@ def layer_check(
                     f"assert on what changed in {layer} itself; the layers above have their "
                     "own tests.",
                     "inside-out: each layer is proven on its own before the next one is built.",
+                )
+            )
+        elif result.returncode not in (1, 2, 5):
+            problems.append(pytest_error(result))
+    return problems
+
+
+def shared_files(root: Path, base: str) -> list[str]:
+    """Shared code and entrypoints changed with added lines (TDD-004): files of src/ outside the
+    module layers that existed at the base, minus wiring."""
+    files: list[str] = []
+    for line in git(root, "diff", "--numstat", "--no-renames", base, "--", "src/").splitlines():
+        added, _, path = line.split("\t", 2)
+        if (
+            added in ("0", "-")
+            or not path.endswith(".py")
+            or Path(path).name in WIRING
+            or src_layer(path) is not None
+            or (len(Path(path).parts) > 2 and Path(path).parts[1] == "modules")
+        ):
+            continue
+        if git(root, "ls-tree", "--name-only", base, "--", path).strip():
+            files.append(path)
+    return sorted(files)
+
+
+def shared_file_check(
+    root: Path, base: str, present: set[str], deleted: set[str], tests: list[str]
+) -> list[str]:
+    """TDD-004: each changed shared file is proven by a test that fails without it alone."""
+    problems: list[str] = []
+    for path in shared_files(root, base):
+        result = run_in_worktree(
+            root, base, present, deleted, tests, keep_old=lambda p, file=path: p == file
+        )
+        if result.returncode == 0:
+            problems.append(
+                violation(
+                    Rule.TDD_004,
+                    f"no changed test fails with only {path} back at the base",
+                    path,
+                    f"add a test that exercises what changed in {path} (an entrypoint: drive it "
+                    "the way a user does, e.g. the CLI process in tests/e2e/); if the change has "
+                    f"no behaviour, declare a refactor ('{TRAILER}').",
+                    "TDD-001 reverts all of src/ at once: one proven file lets an untested "
+                    "change in another pass with it.",
                 )
             )
         elif result.returncode not in (1, 2, 5):

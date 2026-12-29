@@ -1,9 +1,9 @@
 ---
 name: tdd
-description: Inside-out red-green-refactor used here for any behaviour change or bug fix (infra, then application, then presentation, one red-green per layer), and how the revert check (TDD-001..003) verifies it. Use before changing behaviour in src/.
+description: Inside-out red-green-refactor used here for any behaviour change or bug fix (infra, then application, then presentation, one red-green per layer), and how the revert check (TDD-001..004) verifies it. Use before changing behaviour in src/.
 ---
 
-> Harness · **guide** (feedforward, inferential). Checked by: revert check TDD-001..003
+> Harness · **guide** (feedforward, inferential). Checked by: revert check TDD-001..004, ARCH-TRANSPORT-001 (provider packages)
 > (`scripts/revert_check.py`: Stop hook, CI), ARCH-TEST-001, reminder hook `tdd_reminder.py`.
 > Map: `docs/harness.md`.
 
@@ -31,7 +31,8 @@ imports the ones before it, so it can be finished and proven before the next one
 0. **Plan, no code:** write down the use case signature you are heading to
    (`ArchiveNote.perform(note_id) -> Result[NoteModel, str]`). It keeps the infra
    you build limited to what that use case needs (no speculative repository methods).
-1. **infra:** transports (with an approved cassette: the real format comes first), then
+1. **infra:** transports (with an approved cassette: the real format comes first; one package per
+   provider, `infra/transports/http/<provider>/{request,response,transport}.py`, TRANSPORT-001), then
    persistence (`infra/database`: models plus a migration, skill `new-migration`, and
    repositories), which always gets an **integration test** asserting the stored row.
 2. **application:** the use case, with the real transports and fakes for I/O.
@@ -61,16 +62,21 @@ are never touched) and expects at least one to fail.
 | `[TDD-001]` changed tests pass without your change | they don't test it | assert on the new behaviour |
 | `[TDD-002]` (CI only) src/ changed, no test changed | untested behaviour change | add a failing-first test, or declare a refactor |
 | `[TDD-003]` a layer has no test of its own, or its tests pass without that layer's change | the layer is only proven through the layers above | add or sharpen the test at that layer's path |
+| `[TDD-004]` no changed test fails with only that shared file or entrypoint back at the base | it rode along with another proven file | test what changed in that file; an entrypoint through its process (`tests/e2e/`) |
 
 TDD-003 runs per layer: only that layer goes back to the base, and its own tests (by path,
 see the table above) must fail. Persistence (`infra/database`) is a layer of its own: only an
 integration test under `tests/integration/modules/<m>/infra/database/` proves it, so a unit
 test with fakes or an e2e never counts for it. A new feature that doesn't touch persistence
-needs no integration test. Wiring (`container.py`, `public.py`, `__init__.py`) and shared
-code (`src/infra/`, `src/types/`) need no layer test; TDD-001 covers them.
+needs no integration test. Only wiring (`appcontainer.py`, `container.py`, `public.py`,
+`__init__.py`) needs no test of its own. Shared code (`src/infra/`, `src/types/`,
+`src/config/`) and the entrypoints (`src/main_*.py`, `src/cli_utils.py`) are not wiring: they
+have behaviour (a log format, an exit code, a middleware). TDD-004 reverts each changed file of
+theirs alone and expects some changed test to fail; an entrypoint is proven the way a user
+drives it (the CLI process, the API client in `tests/e2e/`).
 
-Locally only unit tests are checked and TDD-003 only warns; CI checks unit, integration and
-e2e, and TDD-003 blocks.
+Locally only unit tests are checked and TDD-003/004 only warn; CI checks unit, integration and
+e2e, and TDD-003/004 block.
 
 ## Pure refactor (no behaviour change)
 

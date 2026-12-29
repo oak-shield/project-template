@@ -3,7 +3,7 @@ name: how-to-test
 description: How tests are organised here (unit / integration / e2e / architecture), the existing fixtures and fakes, and how to run each. Use before writing or fixing tests.
 ---
 
-> Harness · **guide** (feedforward, inferential). Checked by: unit + integration + e2e tests, ARCH-UC-004, weekly mutation testing. Map: `docs/harness.md`.
+> Harness · **guide** (feedforward, inferential). Checked by: unit + integration + e2e tests, ARCH-UC-004, mutation testing (MUT-001 on PRs, weekly in full). Map: `docs/harness.md`.
 
 # How to test
 
@@ -40,6 +40,7 @@ Use `tests/fakes/`:
 - `FakeBlobStorage(error=None)`: uploads land in `.blobs[(bucket, path)]`.
 - `FakeTaskOutbox` (`tests/fakes/outbox.py`): register it in the UoW
   (`FakeUnitOfWork(repositories={TaskOutboxRepository: outbox})`) and assert `outbox.tasks`.
+  `FakeTaskStore` (same file) stands in for the stored tasks the worker reads.
 - `FakeContainer` / `FakeUseCase` (`tests/fakes/cli.py`): CLI commands without a database;
   `FakeUseCase(Success(...) | Failure(...), error=...)` records each `perform()` call.
 - `FakeSession`: for write repositories. `.added`, `.flushes`, and a real `.info` dict, so
@@ -48,12 +49,16 @@ Use `tests/fakes/`:
 No `unittest.mock` / `mocker` in `tests/unit/` (ARCH-TEST-001). If a fake is missing, add it to
 `tests/fakes/`.
 
-Assert effects (what was stored, and where), not just `is_success()`. Mutation testing
-(`make mutation`) reports assertions that are missing.
+Assert effects (what was stored, and where), not just `is_success()`. Mutation testing reports
+assertions that are missing: `make mutation-diff` mutates only the lines you changed in
+`application/` (MUT-001, also on every PR); `make mutation` mutates everything (weekly). Kill a
+surviving mutant with the assertion it slips past (the boundary, the other branch, the exact
+value). Only a mutant no test could tell apart from the original is marked `# pragma: no mutate`.
 
 ## Where fixtures live (ARCH-TEST-002)
 
-Read the conftests before writing a fixture. Infrastructure (container, database, session,
+Read the conftests before writing a fixture. A new conftest gets its row in the table below in
+the same PR (ARCH-DOC-005). Infrastructure (container, database, session,
 bucket, CLI runner) lives in a conftest, never in a test file, and each fixture or conftest
 helper is defined in **one** file: the conftest at the lowest directory its users share.
 A test file keeps only what is its own (a `build()`, an `invoke()`, a small query helper).
@@ -63,9 +68,10 @@ stops pytest before any test runs).
 
 | Conftest | Offers |
 |---|---|
-| `tests/conftest.py` (integration + e2e, lazy: unit tests never touch it) | `settings` (`.env.test`), `container` (tables created per session; dropped after, `alembic_version` included), `database` (engine), `session` (SAVEPOINT rolled back; `container.session_factory` returns it, so a UoW from the container shares it), `read_session_factory` (sessions on the test's connection, for read repositories and setup), `storage_client` (GCS emulator) |
-| `tests/e2e/conftest.py` | `run_cli(*args, cassette=..., env=...)` (real process, vcrpy replay), `committed` (engine; empties every table after), `app`, `client` (httpx `ASGITransport`), `cli` (Typer in-process) |
+| `tests/conftest.py` (lazy: `src` is imported inside the fixtures) | `settings` (`.env.test`), `container` (tables created per session; dropped after, `alembic_version` included), `database` (engine), `session` (SAVEPOINT rolled back; `container.session_factory` returns it, so a UoW from the container shares it), `storage_client` (GCS emulator), `bucket` (a test bucket on it), `spans` (any test, unit too: the spans finished during the test, `RecordedSpans` with `finished()` / `named(name)`, from a session-wide in-memory TracerProvider in `tests/fakes/otel.py`; OTel allows one global provider per process) |
+| `tests/e2e/conftest.py` | `run_cli(*args, cassette=..., env=...)` (real process, vcrpy replay), `run_api(method, path, headers=..., env=...)` (the API served by uvicorn as a real process: the response and its output), `committed` (engine; empties every table after), `app`, `client` (httpx `ASGITransport`), `cli` (Typer in-process) |
 | `tests/integration/modules/outbox/application/conftest.py` | `uow_factory`: a UoW with specific repositories |
+| `tests/unit/modules/outbox/application/conftest.py` | `store` (`FakeTaskStore`: stored tasks, `due_ids`, `claim`, `mark_*`; `locked` simulates another worker), `uow` (a `FakeUnitOfWork` holding it) |
 | `tests/unit/harness/conftest.py` | throwaway git repos for the harness scripts |
 
 ## Integration (`tests/integration/`)
@@ -79,7 +85,7 @@ Real Postgres through `session`. Required for persistence changes: anything in
 
 - The real CLI process: `await run_cli("example", "create-note", "--title", "x", cassette=..., env=...)`,
   then verify Postgres (`committed`) and, if the command writes blobs, the GCS emulator
-  (`storage_client`). Follow `tests/e2e/modules/example/test_create_note_cli.py`.
+  (`bucket`). Follow `tests/e2e/modules/example/test_create_note_cli.py`.
 - For the API, use the `client` fixture (or `app` with committed rows when the route reads the
   replica: `tests/e2e/modules/example/test_notes_api.py`).
 
@@ -97,7 +103,7 @@ re-approve the fixture.
 ## Rules
 
 - Behaviour changes and bug fixes follow inside-out red-green-refactor: skill `tdd`. The
-  revert check (TDD-001..003) verifies that the changed tests fail without the change, layer
+  revert check (TDD-001..004) verifies that the changed tests fail without the change, layer
   by layer.
 - A bug fix starts with a test that fails because of the bug.
 - Never weaken an assertion to make a test pass. Fix the code, or ask.

@@ -1,6 +1,10 @@
 import httpx
+from opentelemetry.trace import SpanKind
 
+from src.infra.observability.breakdown import category_of
+from src.infra.observability.tracing import Category
 from src.infra.transports.http.adapters.httpx import HttpxTransport
+from tests.fakes.otel import RecordedSpans
 
 PDF = b"%PDF-1.4\n\xe2\xe3\xcf\xd3\n%%EOF"  # binary: not valid UTF-8
 
@@ -45,10 +49,22 @@ async def test_sends_params_and_headers() -> None:
 
     await http.get(
         "https://example.test/search",
-        params={"page": "2"},
+        params={"dataInicial": "01/12/2026"},
         headers={"X-Requested-With": "XMLHttpRequest"},
     )
 
     [request] = seen
-    assert request.url.params["page"] == "2"
+    assert request.url.params["dataInicial"] == "01/12/2026"
     assert request.headers["x-requested-with"] == "XMLHttpRequest"
+
+
+async def test_every_request_is_an_http_span(spans: RecordedSpans) -> None:
+    http = serving(200, b"ok", {})
+
+    await http.get("https://example.test/doc", params={"id": "1"})
+
+    [request] = spans.finished()
+    assert request.kind is SpanKind.CLIENT
+    assert category_of(request) is Category.HTTP
+    assert request.attributes is not None
+    assert request.attributes["http.status_code"] == 200

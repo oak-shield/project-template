@@ -2,8 +2,8 @@
 
 `CreateNote` enqueues it (`TaskOutboxRepository.enqueue`) inside the same UnitOfWork as the note:
 the row in `outbox_task_outbox` commits with the note or not at all (ARCH-TASK-004), and is
-handed to the queue dispatcher only after the commit. A worker later imports the task by its
-`task_name` and calls `await note_created(**payload)`.
+handed to the queue dispatcher only after the commit. The worker (`outbox run`) finds the task
+by its `task_name` and calls `await note_created(**payload)`.
 
 A task that needs a use case receives it by injection, never by building it (this package is in
 `AppContainer.wiring_config`; ARCH-TASK-003 checks the path resolves):

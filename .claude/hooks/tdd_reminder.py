@@ -6,7 +6,7 @@ TDD reminder, never blocking. Before Claude edits src/, it adds a nudge to its c
 - inside-out: a lower layer of the same module (infra < application < presentation) changed
   without a test of its own: test and finish that layer first.
 Silent when `.claude/hooks/.no_behaviour_change` declares a pure refactor.
-The checks themselves run at the end of the turn: scripts/revert_check.py (TDD-001..003).
+The checks themselves run at the end of the turn: scripts/revert_check.py (TDD-001..004).
 """
 
 import json

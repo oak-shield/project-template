@@ -21,5 +21,18 @@ services:
     ports:
       - "4588:4588"
 
+  # Observability backend for local runs: OTLP in, Grafana (Tempo, Loki, Prometheus) out.
+  # Set OTEL_EXPORTER_OTLP_ENDPOINT="http://localhost:4318" and open http://localhost:3000.
+  otel-lgtm:
+    image: grafana/otel-lgtm:latest
+    ports:
+      - "3000:3000"
+      - "4317:4317"
+      - "4318:4318"
+    volumes:
+      # Our dashboards (observability/grafana/), provisioned at start: "Project Template" folder.
+      - ./observability/grafana/dashboards.yaml:/otel-lgtm/grafana/conf/provisioning/dashboards/project-template.yaml:ro
+      - ./observability/grafana/dashboards:/otel-lgtm/project-template-dashboards:ro
+
 volumes:
   postgres_data:

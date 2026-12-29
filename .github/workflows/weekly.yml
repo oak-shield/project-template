@@ -23,6 +23,22 @@ jobs:
         run: |
           { echo '## Drift'; echo '```'; cat drift.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
 
+  steering:
+    name: steering ledger triage
+    runs-on: ubuntu-latest
+    continue-on-error: true  # informative: stale incidents to resolve or dismiss
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - run: uv sync --locked
+      - name: make steering
+        run: |
+          set -o pipefail
+          make steering 2>&1 | tee steering.txt
+      - if: always()
+        run: |
+          { echo '## Steering ledger'; echo '```'; cat steering.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+
   mutation:
     name: mutation testing (application layer)
     runs-on: ubuntu-latest

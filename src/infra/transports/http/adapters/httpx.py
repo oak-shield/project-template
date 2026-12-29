@@ -3,6 +3,7 @@ from typing import Any
 
 import httpx
 
+from src.infra.observability.http import trace_http_client
 from src.infra.transports.exceptions import (
     TransportError,
 )
@@ -18,6 +19,7 @@ class HttpxTransport(HttpTransportProtocol):
         transport: httpx.AsyncBaseTransport | None = None,
     ) -> None:
         self._client = httpx.AsyncClient(timeout=timeout, transport=transport)
+        trace_http_client(self._client)
 
     async def get(
         self,

@@ -201,3 +201,59 @@ def test_task_005_one_task_per_file_in_a_tasks_package() -> None:
                 )
             )
     assert_no_violations(Rule.TASK_005, violations)
+
+
+JSON_SCALARS: frozenset[object] = frozenset({str, int, float, bool, type(None)})
+
+
+def _is_json(annotation: object) -> bool:
+    """Whether a value of this type survives a JSON round trip unchanged."""
+    import types
+    import typing
+
+    if annotation in JSON_SCALARS:
+        return True
+    origin, args = typing.get_origin(annotation), typing.get_args(annotation)
+    if origin in (typing.Union, types.UnionType):
+        return all(_is_json(arg) for arg in args)
+    if origin is list:
+        return len(args) == 1 and _is_json(args[0])
+    if origin is dict:
+        return len(args) == 2 and args[0] is str and _is_json(args[1])
+    return False
+
+
+def non_json_parameters(fn: object) -> list[str]:
+    """Parameters of a task that its JSON payload can't carry: unannotated, or not JSON types.
+    The ones injected with `Provide[...]` are left out."""
+    import typing
+
+    from dependency_injector.wiring import Provide
+
+    target = inspect.unwrap(fn)  # type: ignore[arg-type]
+    hints = typing.get_type_hints(target)
+    flagged = []
+    for name, param in inspect.signature(target).parameters.items():
+        if isinstance(param.default, Provide):
+            continue
+        if name not in hints or not _is_json(hints[name]):
+            flagged.append(name)
+    return flagged
+
+
+def test_task_006_parameters_are_json_types() -> None:
+    violations = [
+        Violation(
+            rule=Rule.TASK_006,
+            key=f"{name}:{param}",
+            message=f"Task {name} takes '{param}', which a JSON payload can't carry as is",
+            location=location_of(fn),
+            fix="annotate it with a JSON type (str, int, float, bool, None, list[...], "
+            "dict[str, ...]) and convert inside the task, e.g. `file_id: str` then "
+            "`uuid.UUID(file_id)`.",
+            why=Rule.TASK_006.value.why + ".",
+        )
+        for name, fn in _src_tasks().items()
+        for param in non_json_parameters(fn)
+    ]
+    assert_no_violations(Rule.TASK_006, violations)

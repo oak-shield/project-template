@@ -47,3 +47,23 @@ The reviewer reports only violations of these rules, with file:line.
   Tolerating a known artifact of the format is not cleaning, as long as it is explicit and tested (for example, a separator a partner always leaves at the end of each CSV row).
 - **Fix:** keep the raw value. Cleaning, deduplication and standardization go to the Transform step. If the format is unexpected, return a `Failure`; never guess.
 - **Why:** cleaning in the Load hides what the partner really sent, and makes every later Transform depend on choices nobody can see.
+
+### INF-TASK-001: An outbox task is idempotent
+
+- **Scope:** outbox tasks (`src/modules/<m>/application/tasks/*.py`) and the use cases they run.
+- **Rule:** running a task twice with the same payload has the same effect as running it once,
+  and the second run succeeds (docs/architecture.md, Deferred work).
+- **Violation looks like:**
+  - a task whose use case returns a `Failure` when the work is already done (`already parsed`,
+    `already downloaded`), which the task raises: a second delivery is recorded as a failure and
+    retried forever;
+  - a task that appends without a natural key (a second run duplicates rows, uploads or
+    enqueued tasks);
+  - a side effect outside the database that a second run repeats (a second e-mail, a second
+    upload under a new name).
+- **Fix:** check first and treat "already done" as success (return the existing result), write
+  under a natural key (unique constraint, deterministic blob path), and enqueue follow-ups under
+  the same transaction as the write.
+- **Why:** delivery is at least once. The queue (Cloud Tasks) may deliver twice, the relay
+  republishes what it can't prove was delivered, and a task that failed is tried again. Only an
+  idempotent task makes that safe.

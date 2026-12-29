@@ -3,7 +3,7 @@
 Creates a note with a trimmed title and, in the same transaction, enqueues the `note_created`
 outbox task. Called by `example create-note`.
 
-Code: `src/modules/example/application/create_note.py`.
+Code: `src/modules/example/application/create_note/use_case.py`.
 
 ```mermaid
 sequenceDiagram

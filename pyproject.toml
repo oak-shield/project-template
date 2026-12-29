@@ -7,14 +7,22 @@ requires-python = ">=3.13"
 dependencies = [
     "alembic>=1.18.4",
     "asyncpg>=0.30",
+    "click>=8.3.2",
     "dependency-injector>=4.49.0",
     "fastapi[standard]>=0.136.3",
     "google-cloud-storage>=3.12.1",
     "httpx>=0.28.1",
+    "opentelemetry-api>=1.46.2",
+    "opentelemetry-exporter-otlp-proto-http>=1.46.2",
+    "opentelemetry-instrumentation-httpx>=0.67b2",
+    "opentelemetry-instrumentation-logging>=0.67b2",
+    "opentelemetry-instrumentation-sqlalchemy>=0.67b2",
+    "opentelemetry-sdk>=1.46.2",
     "protobuf>=7.35.1",
     "pydantic>=2",
     "pydantic-settings>=2.13.1",
     "sqlalchemy>=2.0.49",
+    "starlette>=1.2.1",
     "typer>=0.24.1",
 ]
 
@@ -22,7 +30,7 @@ dependencies = [
 dev = [
     "deptry>=0.25.1",
     "import-linter>=2.17",
-    "mutmut>=2.5,<3",
+    "mutmut[patch]>=2.5,<3",
     "mypy>=2.1.0",
     "pre-commit>=4.5.1",
     "ruff>=0.15.9",
@@ -99,8 +107,6 @@ module = [
     "src.infra.database.unit_of_work",
     "src.infra.transports.blob_storage.adapters.gcp_storage",
     "src.infra.transports.http.ports.response",
-    "src.main_api",
-    "src.main_cli",
     "src.modules.outbox.application.decorator",
     "src.modules.outbox.infra.database.models.task_outbox",
 ]
@@ -176,12 +182,13 @@ known_first_party = ["src"]
 [tool.deptry.per_rule_ignores]
 DEP002 = ["asyncpg", "protobuf"]  # asyncpg: SQLAlchemy URL driver; protobuf: google-cloud pin
 
-# ---- Mutation testing (weekly, informative) ---------------------------------
+# ---- Mutation testing (PR: changed lines; weekly: everything; informative) ----
 # mutmut 2.x on purpose: 3.x rejects a top-level package literally named `src`.
+# The runner holds only the tests of the mutated code: it runs once per mutant.
 [tool.mutmut]
 paths_to_mutate = "src/modules/example/application/,src/modules/outbox/application/"
-runner = "python -m pytest tests/unit -x -q -p no:cacheprovider"
-tests_dir = "tests/unit/"
+runner = "python -m pytest tests/unit/modules -x -q -p no:cacheprovider"
+tests_dir = "tests/unit/modules/"
 
 [tool.pytest.ini_options]
 pythonpath = [".", "src"]

@@ -1,5 +1,7 @@
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
+from src.infra.observability.database import trace_engine
+
 
 async def provide_async_engine(
     database_url: str,
@@ -7,6 +9,7 @@ async def provide_async_engine(
     max_overflow: int,
     pool_timeout: int,
     pool_recycle: int,
+    echo: bool = False,
 ):
     engine = create_async_engine(
         database_url,
@@ -14,8 +17,9 @@ async def provide_async_engine(
         max_overflow=max_overflow,
         pool_timeout=pool_timeout,
         pool_recycle=pool_recycle,
-        echo=True,
+        echo=echo,
     )
+    trace_engine(engine)
     try:
         yield engine
     finally:

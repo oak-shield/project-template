@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import socket
 import sys
 from collections.abc import AsyncIterator, Awaitable, Callable
 from pathlib import Path
@@ -15,7 +16,7 @@ from typing import TYPE_CHECKING
 import pytest
 import pytest_asyncio
 from dotenv import dotenv_values
-from httpx import ASGITransport, AsyncClient
+from httpx import ASGITransport, AsyncClient, Response, TransportError
 from sqlalchemy import delete
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
@@ -29,6 +30,7 @@ if TYPE_CHECKING:
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 
 RunCli = Callable[..., Awaitable[tuple[int, str]]]
+RunApi = Callable[..., Awaitable[tuple[Response, str]]]
 
 
 @pytest.fixture(scope="session")
@@ -55,7 +57,7 @@ def cli(container: AppContainer, session: AsyncSession):
 
 @pytest.fixture
 def run_cli() -> RunCli:
-    """Run the CLI as a real process: `await run_cli("example", "create-note", "--title", "x")`.
+    """Run the CLI as a real process: `await run_cli("example", "create-note", "--title", "x", cassette=..., env={...})`.
 
     `cassette`: a vcrpy cassette replayed inside the process (record_mode="none", localhost
     passes through), so no external site is called. `env` overrides `.env.test`.
@@ -74,11 +76,7 @@ def run_cli() -> RunCli:
                 f".use_cassette({str(cassette)!r}):\n"
                 "    create_cli('.env.test')()\n"
             )
-        process_env = {
-            **os.environ,
-            **{k: v for k, v in dotenv_values(PROJECT_ROOT / ENV_FILE).items() if v},
-            **(env or {}),
-        }
+        process_env = _test_env(env)
         process = await asyncio.create_subprocess_exec(
             sys.executable,
             "-c",
@@ -91,6 +89,61 @@ def run_cli() -> RunCli:
         )
         output, _ = await process.communicate()
         return process.returncode or 0, output.decode(errors="replace")
+
+    return run
+
+
+def _test_env(env: dict[str, str] | None) -> dict[str, str]:
+    return {
+        **os.environ,
+        **{k: v for k, v in dotenv_values(PROJECT_ROOT / ENV_FILE).items() if v},
+        **(env or {}),
+    }
+
+
+@pytest.fixture
+def run_api() -> RunApi:
+    """Serve the API as a real process (uvicorn, `src.main_api:app` on `.env.test`) and send it
+    one request: `await run_api("GET", "/path", headers=..., env=...)`.
+
+    Returns (the response, the process's stdout + stderr once it has stopped).
+    """
+
+    async def run(
+        method: str,
+        path: str,
+        headers: dict[str, str] | None = None,
+        env: dict[str, str] | None = None,
+    ) -> tuple[Response, str]:
+        with socket.socket() as probe:
+            probe.bind(("127.0.0.1", 0))
+            port = probe.getsockname()[1]
+        process = await asyncio.create_subprocess_exec(
+            sys.executable,
+            "-m",
+            "uvicorn",
+            "src.main_api:app",
+            "--port",
+            str(port),
+            cwd=PROJECT_ROOT,
+            env=_test_env(env),
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.STDOUT,
+        )
+        try:
+            async with AsyncClient(base_url=f"http://127.0.0.1:{port}") as client:
+                for _ in range(100):
+                    try:
+                        response = await client.request(method, path, headers=headers)
+                        break
+                    except TransportError:
+                        await asyncio.sleep(0.1)
+                else:
+                    raise TimeoutError("the API did not start")
+        finally:
+            process.terminate()
+            output, _ = await process.communicate()
+        return response, output.decode(errors="replace")
 
     return run
 

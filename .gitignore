@@ -216,3 +216,5 @@ html/
 .claude/settings.local.json
 .claude/hooks/.stop_attempts
 .claude/hooks/.no_behaviour_change
+.claude/hooks/.steering_asked
+.claude/hooks/.integration_green
