@@ -76,7 +76,11 @@ The harness template for a module. Every step below is checked by `make arch`
    and add it in `src/main_cli.py`; its output goes through presenters in
    `presentation/presenters/` (ARCH-PRES-002/003). **API?** Create `presentation/api.py` with
    `<m>_router(container)` (see `src/modules/example/presentation/api.py`) and include it in
-   `src/main_api.py`.
+   `src/main_api.py`. Each CLI command is `@app.command()` then `@async_command(container)`
+   (ARCH-OBS-001); log with `logging.getLogger(__name__)` only (ARCH-OBS-003).
+   An HTTP transport is a package `infra/transports/http/<provider>/` (ARCH-TRANSPORT-001). In it
+   or any other adapter in `infra/`, each public async method is `@traced(Category.HTTP)` (or
+   STORAGE, QUEUE, DB), so its time shows in the flow (ARCH-OBS-002).
 9. **Tests:** they mirror the layers (TDD-003 matches tests to layers by path). Create
    `__init__.py` in `tests/unit/modules/<m>/`, `tests/unit/modules/<m>/infra/` and
    `tests/unit/modules/<m>/application/` (plus `tests/integration/modules/<m>/infra/` and

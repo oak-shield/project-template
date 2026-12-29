@@ -3,8 +3,8 @@ name: new-use-case
 description: Add a use case to a module (class with perform() returning Result, @error_handler, container provider, unit test with fakes). Use when adding any new business operation.
 ---
 
-> Harness · **guide** (feedforward, inferential). Checked by: ARCH-UC-001..005, ARCH-RES-001, revert check
-> TDD-001..003. Map: `docs/harness.md`.
+> Harness · **guide** (feedforward, inferential). Checked by: ARCH-UC-001..007, ARCH-RES-001, ARCH-TASK-006, INF-TASK-001, revert check
+> TDD-001..004. Map: `docs/harness.md`.
 
 # New use case
 
@@ -13,10 +13,46 @@ test what it needs in `infra/` first (transport with an approved fixture, model 
 repository), each with its own red-green. Only then the steps below, in this order: the unit
 test (step 3) before the class (step 1).
 
-Satisfies UC-001..UC-005 at once. Reference: `src/modules/example/application/create_note.py`
-and `tests/unit/modules/example/application/test_create_note.py`.
+Satisfies UC-001..UC-007 at once. Reference: `src/modules/example/application/create_note/`
+and `tests/unit/modules/example/application/test_create_note.py`; with a response:
+`src/modules/outbox/application/run_task/`.
 
-## 1. Class: `src/modules/<m>/application/<verb_noun>.py`
+## 0. The package: `src/modules/<m>/application/<verb_noun>/` (UC-007)
+
+```
+<verb_noun>/
+  __init__.py     re-exports the use case (and its response), with __all__
+  use_case.py     only the use case class (UC-006)
+  response.py     what perform() returns, if it is not a model infra already has (e.g. NoteModel)
+```
+
+```python
+# <verb_noun>/__init__.py
+"""Use case: <one line>."""
+
+from src.modules.<m>.application.<verb_noun>.response import <Result>
+from src.modules.<m>.application.<verb_noun>.use_case import <VerbNoun>
+
+__all__ = ["<VerbNoun>", "<Result>"]
+```
+
+```python
+# <verb_noun>/response.py
+from dataclasses import dataclass
+
+
+@dataclass(frozen=True)
+class <Result>:
+    """What <VerbNoun> returns: <fields, in one line>."""
+
+    ...
+```
+
+Everyone else imports the package (`from src.modules.<m>.application.<verb_noun> import
+<VerbNoun>`). Inside `use_case.py`, import the response from `.response`'s full path
+(`...<verb_noun>.response`), not from the package that is still being initialised.
+
+## 1. Class: `src/modules/<m>/application/<verb_noun>/use_case.py`
 
 ```python
 import logging
@@ -75,6 +111,9 @@ Write the test first and watch it fail for the right reason.
 Start with an e2e test in `tests/e2e/modules/<m>/` (see `tests/e2e/modules/example/`), then add a CLI
 command in `presentation/` that calls `await container.<m>.<verb_noun>()`, then `.perform(...)`
 with keyword arguments (`FakeUseCase` records them).
+The command is `@app.command()` then `@async_command(container)` (ARCH-OBS-001): that edge makes
+it a flow with an end2end id and logs any unexpected error with its stack. The use case itself
+needs nothing for observability: `@error_handler` already gives it a span.
 Handle the `Result` (ARCH-PRES-001) and hand each outcome to a presenter in
 `presentation/presenters/<command>.py` (ARCH-PRES-002: no `typer.echo` in the command itself):
 `presenter.saved(...)` on `Success`; on `Failure` or `ApplicationError`, `presenter.failed(...)` /
@@ -92,6 +131,9 @@ The task receives this use case by
 `Provide["<m>.<verb_noun>"]` (TASK-003), and its unit test passes a `FakeUseCase` explicitly.
 In the use case's unit test, register `FakeTaskOutbox` (`tests/fakes/outbox.py`) in the
 `FakeUnitOfWork` and assert what was enqueued.
+The task's parameters are JSON types (ARCH-TASK-006: ids as `str`, converted inside the task),
+and the task is idempotent (INF-TASK-001): delivery is at least once, so "already done" returns
+success instead of a `Failure`. `outbox run` executes the pending tasks locally.
 
 ## 5. Sequence diagram: `docs/use-cases/<m>/<verb_noun>.md` (DOC-002, DOC-004)
 
@@ -101,7 +143,7 @@ failure path as an `alt` block. Reference: `docs/use-cases/example/create_note.m
 ````markdown
 # `<m>.<VerbNoun>`
 
-<One paragraph: what it does and who calls it.> Code: `src/modules/<m>/application/<verb_noun>.py`.
+<One paragraph: what it does and who calls it.> Code: `src/modules/<m>/application/<verb_noun>/use_case.py`.
 
 ```mermaid
 sequenceDiagram

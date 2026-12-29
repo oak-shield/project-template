@@ -1,4 +1,5 @@
 from pathlib import Path
+from typing import Literal
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -14,12 +15,18 @@ class Settings(BaseSettings):
     DATABASE_MAX_OVERFLOW: int = 10
     DATABASE_POOL_TIMEOUT: int = 30
     DATABASE_POOL_RECYCLE: int = 1800
+    DATABASE_ECHO: bool = False
 
     QUEUE_URL: str = ""
 
     STORAGE_EMULATOR_HOST: str = ""
 
     LOG_LEVEL: str = "INFO"
+    LOG_FORMAT: Literal["text", "json"] = "text"
+
+    ENVIRONMENT: str = "local"
+    OTEL_SERVICE_NAME: str = "project-template"
+    OTEL_EXPORTER_OTLP_ENDPOINT: str = ""
 
 
 def create_settings(env_file: str | Path | None = None):

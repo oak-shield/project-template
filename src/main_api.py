@@ -1,3 +1,4 @@
+from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from functools import cache
 
@@ -5,18 +6,21 @@ from fastapi import FastAPI
 
 from src.appcontainer import AppContainer
 from src.config.settings import create_settings
+from src.infra.observability.asgi import End2EndMiddleware
+from src.infra.observability.logging import configure_logging
 from src.modules.example.presentation.api import example_router
 
 
 @asynccontextmanager
-async def lifespan(app: FastAPI):
-    init = app.container.init_resources()
+async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+    container: AppContainer = app.state.container
+    init = container.init_resources()
     if init is not None:
         await init
     try:
         yield
     finally:
-        shutdown = app.container.shutdown_resources()
+        shutdown = container.shutdown_resources()
         if shutdown is not None:
             await shutdown
 
@@ -24,11 +28,14 @@ async def lifespan(app: FastAPI):
 def create_app(env_file: str = ".env", container: AppContainer | None = None) -> FastAPI:
     if container is None:
         settings = create_settings(env_file)
+        configure_logging(settings.LOG_LEVEL, settings.LOG_FORMAT)
         container = AppContainer()
         container.config.override(settings)
 
     app = FastAPI(lifespan=lifespan)
-    app.container = container
+    app.state.container = container
+    # The HTTP edge: each request is a flow under its X-End2End-Id (src/infra/observability).
+    app.add_middleware(End2EndMiddleware)
 
     app.include_router(example_router(container), prefix="/example")
 

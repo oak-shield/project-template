@@ -2,7 +2,7 @@
 
 Lists every note, read from the read replica. Called by `GET /example/notes`.
 
-Code: `src/modules/example/application/list_notes.py`.
+Code: `src/modules/example/application/list_notes/use_case.py`.
 
 ```mermaid
 sequenceDiagram

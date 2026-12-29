@@ -23,6 +23,29 @@ jobs:
       - run: uv sync --locked
       - run: make -k check
 
+  mutation-diff:
+    name: "sensors: mutation of the changed lines (MUT-001, informative)"
+    if: github.event_name == 'pull_request'
+    needs: fast
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0  # diffs the branch against its base
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+      - run: uv sync --locked
+      - name: "Mutation diff (MUT-001): surviving mutants of the changed lines"
+        run: |
+          set -o pipefail
+          uv run python scripts/mutation_diff.py \
+            --base "$(git merge-base origin/${{ github.base_ref }} HEAD)" 2>&1 | tee mutation-diff.txt
+      - if: always()
+        run: |
+          { echo '## Mutation of the changed lines (MUT-001)'; echo '```'; cat mutation-diff.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+
   integration:
     name: "sensors: integration (migrations + integration + e2e)"
     needs: fast
@@ -64,7 +87,7 @@ jobs:
           uv run alembic -x env_file=.env.test upgrade head
           uv run alembic -x env_file=.env.test check
       - run: make test-integration
-      - name: "Revert check (TDD-001..003): changed tests fail without the change, layer by layer"
+      - name: "Revert check (TDD-001..004): changed tests fail without the change, layer by layer"
         if: github.event_name == 'pull_request'
         run: >-
           uv run python scripts/revert_check.py --ci --scope all

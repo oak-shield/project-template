@@ -5,14 +5,20 @@ Claude may only finish a turn that touched code when the sensors pass.
 
 1. Skip when the working tree has no relevant changes (pure conversation turns).
 2. `make check` (lint, mypy, architecture, unit tests; no database).
-3. `make test-integration` too, when the compose Postgres is healthy; otherwise a warning.
+3. `make test-integration` too, when the compose Postgres is healthy (it stamps the code for
+   INT-001); otherwise a warning: commits and pushes stay denied until it runs.
 4. When everything is green: the revert check (scripts/revert_check.py, unit scope): changed
    tests must fail without the change in src/ (TDD red step); then DOC-004
    (scripts/docs.py diff --strict): a changed use case needs its sequence diagram updated.
 5. On failure: block the stop and hand Claude the tail of the output.
    After MAX_BLOCKS consecutive blocks, let the turn end and tell the human.
+6. Steering, last, also on turns without code changes: an incident of docs/steering.md seen
+   twice or more and still `pending` blocks the stop once, so the agent asks the human to
+   include a guide/sensor, dismiss or defer it. The human decides, never the agent. Each
+   (key, seen) is asked once (.steering_asked), so a turn that can't ask never loops.
 """
 
+import importlib.util
 import json
 import subprocess
 import sys
@@ -23,6 +29,8 @@ TAIL_LINES = 60
 RELEVANT = (".py", "pyproject.toml", "uv.lock", ".env.example", "Makefile")
 RELEVANT_DIRS = ("alembic/", "src/", "tests/")
 REFACTOR_MARKER = ".claude/hooks/.no_behaviour_change"
+STEERING_ASKED = ".claude/hooks/.steering_asked"
+STEERING_SCRIPT = Path(__file__).resolve().parents[2] / "scripts/steering.py"
 
 
 def sh(cmd: list[str], cwd: Path, timeout: int = 900) -> subprocess.CompletedProcess[str]:
@@ -69,6 +77,39 @@ def arch_violations(text: str) -> list[str]:
     return list(unique)
 
 
+def steering_request(project: Path) -> str | None:
+    """The decision request for repeated pending incidents not asked yet, or None."""
+    ledger = project / "docs/steering.md"
+    if not ledger.is_file() or not STEERING_SCRIPT.is_file():
+        return None
+    spec = importlib.util.spec_from_file_location("steering_script", STEERING_SCRIPT)
+    if spec is None or spec.loader is None:
+        return None
+    steering = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = steering
+    spec.loader.exec_module(steering)
+
+    incidents, _ = steering.parse(ledger.read_text())  # format problems: ARCH-STEER-001
+    asked_file = project / STEERING_ASKED
+    asked = set(asked_file.read_text().split()) if asked_file.is_file() else set()
+    waiting = [i for i in steering.awaiting_decision(incidents) if f"{i.key}:{i.seen}" not in asked]
+    if not waiting:
+        return None
+    asked_file.parent.mkdir(parents=True, exist_ok=True)
+    asked_file.write_text("\n".join(sorted(asked | {f"{i.key}:{i.seen}" for i in waiting})))
+    return steering.decision_request(waiting)
+
+
+def finish(project: Path, notes: list[str]) -> int:
+    """End of a green (or code-free) turn: hand over the steering decisions, if any."""
+    request = steering_request(project)
+    if request is not None:
+        print(json.dumps({"decision": "block", "reason": request}))
+    elif notes:
+        print(json.dumps({"systemMessage": " ".join(notes)}))
+    return 0
+
+
 def main() -> int:
     payload = json.load(sys.stdin)
     project = Path(payload.get("cwd") or ".")
@@ -77,7 +118,7 @@ def main() -> int:
     if not has_relevant_changes(project):
         # The refactor declaration lives as long as the uncommitted change it describes.
         (project / REFACTOR_MARKER).unlink(missing_ok=True)
-        return 0
+        return finish(project, [])
 
     failures: list[str] = []
     notes: list[str] = []
@@ -97,7 +138,8 @@ def main() -> int:
             )
     else:
         notes.append(
-            "integration/e2e tests skipped: Postgres is not up (run `docker compose up -d`)."
+            "integration/e2e tests skipped: Postgres is not up. Ask the human to run "
+            "`docker compose up -d`: until they pass, git commit and push are denied (INT-001)."
         )
 
     if not failures:
@@ -120,9 +162,7 @@ def main() -> int:
 
     if not failures:
         counter.unlink(missing_ok=True)
-        if notes:
-            print(json.dumps({"systemMessage": " ".join(notes)}))
-        return 0
+        return finish(project, notes)
 
     attempts = int(counter.read_text()) + 1 if counter.exists() else 1
     if attempts > MAX_BLOCKS:

@@ -8,12 +8,14 @@ loads for every test, and the revert check runs tests against a partly reverted 
 
 from __future__ import annotations
 
+import contextlib
 from collections.abc import AsyncIterator, Callable, Iterator
 from typing import TYPE_CHECKING
 
 import pytest
 import pytest_asyncio
 from dependency_injector import providers
+from google.api_core.exceptions import Conflict
 from google.auth.credentials import AnonymousCredentials
 from google.cloud import storage
 from sqlalchemy import text
@@ -23,7 +25,19 @@ if TYPE_CHECKING:
     from src.appcontainer import AppContainer
     from src.config.settings import Settings
 
+from tests.fakes.otel import RecordedSpans, recorded_spans
+
 ENV_FILE = ".env.test"
+TEST_BUCKET = "files-test"
+
+
+@pytest.fixture
+def spans() -> Iterator[RecordedSpans]:
+    """The spans finished during the test, from the session-wide in-memory TracerProvider."""
+    recorder = recorded_spans()
+    recorder.clear()
+    yield recorder
+    recorder.clear()
 
 
 @pytest.fixture(scope="session")
@@ -39,6 +53,9 @@ async def container(settings: Settings) -> AsyncIterator[AppContainer]:
     from src.appcontainer import AppContainer
     from src.infra.database.models.base import BaseModel
 
+    # OTel takes one global TracerProvider per process: the in-memory one of the tests goes
+    # first, so the container's observability Resource doesn't replace it (`spans` fixture).
+    recorded_spans()
     app_container = AppContainer()
     app_container.config.override(settings)
     await app_container.init_resources()
@@ -107,8 +124,7 @@ def read_session_factory(session: AsyncSession) -> async_sessionmaker[AsyncSessi
 
 @pytest.fixture(scope="session")
 def storage_client(settings: Settings) -> Iterator[storage.Client]:
-    """A GCS client on the emulator (STORAGE_EMULATOR_HOST). Create the buckets a test needs:
-    `with contextlib.suppress(Conflict): storage_client.create_bucket(name)`."""
+    """A GCS client on the emulator (STORAGE_EMULATOR_HOST)."""
     client = storage.Client(
         project="local-emulator",
         client_options={"api_endpoint": settings.STORAGE_EMULATOR_HOST},
@@ -116,3 +132,12 @@ def storage_client(settings: Settings) -> Iterator[storage.Client]:
     )
     yield client
     client.close()
+
+
+@pytest.fixture
+def bucket(storage_client: storage.Client) -> storage.Bucket:
+    """A bucket on the emulator, created if missing. A module with its own bucket setting overrides
+    this in its conftest."""
+    with contextlib.suppress(Conflict):
+        storage_client.create_bucket(TEST_BUCKET)
+    return storage_client.bucket(TEST_BUCKET)

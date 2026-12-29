@@ -1,0 +1,11 @@
+# Grafana provisioning for the local otel-lgtm (docker-compose.yml): loads every dashboard in
+# observability/grafana/dashboards/, read-only copies of the JSON files in this repository.
+apiVersion: 1
+
+providers:
+  - name: "Project Template"
+    folder: "Project Template"
+    type: file
+    allowUiUpdates: false
+    options:
+      path: /otel-lgtm/project-template-dashboards

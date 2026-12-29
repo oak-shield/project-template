@@ -1,0 +1,696 @@
+{
+  "uid": "project-template-flows",
+  "title": "Project Template · Flows",
+  "description": "Every execution is a flow (src/infra/observability): how many, how long, where the time goes, and how to find one by its end2end id.",
+  "tags": [
+    "project-template",
+    "observability"
+  ],
+  "schemaVersion": 39,
+  "version": 1,
+  "editable": true,
+  "refresh": "30s",
+  "time": {
+    "from": "now-6h",
+    "to": "now"
+  },
+  "templating": {
+    "list": [
+      {
+        "name": "service",
+        "label": "Service",
+        "type": "query",
+        "datasource": {
+          "type": "prometheus",
+          "uid": "prometheus"
+        },
+        "query": {
+          "query": "label_values(app_flow_duration_seconds_count, service_name)",
+          "refId": "service"
+        },
+        "definition": "label_values(app_flow_duration_seconds_count, service_name)",
+        "current": {
+          "text": "project-template",
+          "value": "project-template"
+        },
+        "refresh": 2
+      },
+      {
+        "name": "flow",
+        "label": "Flow",
+        "type": "query",
+        "datasource": {
+          "type": "prometheus",
+          "uid": "prometheus"
+        },
+        "query": {
+          "query": "label_values(app_flow_duration_seconds_count{service_name=\"$service\"}, flow_name)",
+          "refId": "flow"
+        },
+        "definition": "label_values(app_flow_duration_seconds_count{service_name=\"$service\"}, flow_name)",
+        "multi": true,
+        "includeAll": true,
+        "allValue": ".*",
+        "current": {
+          "text": "All",
+          "value": "$__all"
+        },
+        "refresh": 2
+      },
+      {
+        "name": "end2end_id",
+        "label": "end2end id",
+        "type": "textbox",
+        "query": "",
+        "current": {
+          "text": "",
+          "value": ""
+        }
+      }
+    ]
+  },
+  "panels": [
+    {
+      "id": 1,
+      "type": "row",
+      "title": "Flows: one per CLI command, API request or outbox task",
+      "collapsed": false,
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 24,
+        "h": 1
+      },
+      "panels": []
+    },
+    {
+      "id": 2,
+      "type": "timeseries",
+      "title": "Executions by flow and outcome",
+      "description": "Finished flows per interval (app.flow.duration count).",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 1,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum by (flow_name, flow_outcome) ((last_over_time(app_flow_duration_seconds_count{service_name=\"$service\", flow_name=~\"$flow\"}[$__interval]) - last_over_time(app_flow_duration_seconds_count{service_name=\"$service\", flow_name=~\"$flow\"}[$__interval] offset $__interval)) or last_over_time(app_flow_duration_seconds_count{service_name=\"$service\", flow_name=~\"$flow\"}[$__interval]))",
+          "legendFormat": "{{flow_name}} {{flow_outcome}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "drawStyle": "bars",
+            "fillOpacity": 80
+          }
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 3,
+      "type": "timeseries",
+      "title": "Duration p50 / p95 by flow (range)",
+      "description": "",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 1,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "histogram_quantile(0.95, sum by (le, flow_name) ((last_over_time(app_flow_duration_seconds_bucket{service_name=\"$service\", flow_name=~\"$flow\"}[$__range]) - last_over_time(app_flow_duration_seconds_bucket{service_name=\"$service\", flow_name=~\"$flow\"}[$__range] offset $__range)) or last_over_time(app_flow_duration_seconds_bucket{service_name=\"$service\", flow_name=~\"$flow\"}[$__range])))",
+          "legendFormat": "p95 {{flow_name}}"
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "histogram_quantile(0.5, sum by (le, flow_name) ((last_over_time(app_flow_duration_seconds_bucket{service_name=\"$service\", flow_name=~\"$flow\"}[$__range]) - last_over_time(app_flow_duration_seconds_bucket{service_name=\"$service\", flow_name=~\"$flow\"}[$__range] offset $__range)) or last_over_time(app_flow_duration_seconds_bucket{service_name=\"$service\", flow_name=~\"$flow\"}[$__range])))",
+          "legendFormat": "p50 {{flow_name}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s"
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 4,
+      "type": "stat",
+      "title": "Failed flows (range)",
+      "description": "",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 9,
+        "w": 6,
+        "h": 5
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum((last_over_time(app_flow_duration_seconds_count{service_name=\"$service\", flow_name=~\"$flow\", flow_outcome=\"error\"}[$__range]) - last_over_time(app_flow_duration_seconds_count{service_name=\"$service\", flow_name=~\"$flow\", flow_outcome=\"error\"}[$__range] offset $__range)) or last_over_time(app_flow_duration_seconds_count{service_name=\"$service\", flow_name=~\"$flow\", flow_outcome=\"error\"}[$__range]))"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 1
+              }
+            ]
+          }
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 5,
+      "type": "stat",
+      "title": "Executions (range)",
+      "description": "",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 6,
+        "y": 9,
+        "w": 6,
+        "h": 5
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum((last_over_time(app_flow_duration_seconds_count{service_name=\"$service\", flow_name=~\"$flow\"}[$__range]) - last_over_time(app_flow_duration_seconds_count{service_name=\"$service\", flow_name=~\"$flow\"}[$__range] offset $__range)) or last_over_time(app_flow_duration_seconds_count{service_name=\"$service\", flow_name=~\"$flow\"}[$__range]))"
+        }
+      ]
+    },
+    {
+      "id": 6,
+      "type": "table",
+      "title": "Per flow (range): executions, failures, average duration",
+      "description": "",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 9,
+        "w": 12,
+        "h": 5
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum by (flow_name) ((last_over_time(app_flow_duration_seconds_count{service_name=\"$service\", flow_name=~\"$flow\"}[$__range]) - last_over_time(app_flow_duration_seconds_count{service_name=\"$service\", flow_name=~\"$flow\"}[$__range] offset $__range)) or last_over_time(app_flow_duration_seconds_count{service_name=\"$service\", flow_name=~\"$flow\"}[$__range]))",
+          "format": "table",
+          "instant": true
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum by (flow_name) ((last_over_time(app_flow_duration_seconds_count{service_name=\"$service\", flow_name=~\"$flow\", flow_outcome=\"error\"}[$__range]) - last_over_time(app_flow_duration_seconds_count{service_name=\"$service\", flow_name=~\"$flow\", flow_outcome=\"error\"}[$__range] offset $__range)) or last_over_time(app_flow_duration_seconds_count{service_name=\"$service\", flow_name=~\"$flow\", flow_outcome=\"error\"}[$__range]))",
+          "format": "table",
+          "instant": true
+        },
+        {
+          "refId": "C",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum by (flow_name) ((last_over_time(app_flow_duration_seconds_sum{service_name=\"$service\", flow_name=~\"$flow\"}[$__range]) - last_over_time(app_flow_duration_seconds_sum{service_name=\"$service\", flow_name=~\"$flow\"}[$__range] offset $__range)) or last_over_time(app_flow_duration_seconds_sum{service_name=\"$service\", flow_name=~\"$flow\"}[$__range])) / sum by (flow_name) ((last_over_time(app_flow_duration_seconds_count{service_name=\"$service\", flow_name=~\"$flow\"}[$__range]) - last_over_time(app_flow_duration_seconds_count{service_name=\"$service\", flow_name=~\"$flow\"}[$__range] offset $__range)) or last_over_time(app_flow_duration_seconds_count{service_name=\"$service\", flow_name=~\"$flow\"}[$__range]))",
+          "format": "table",
+          "instant": true
+        }
+      ],
+      "transformations": [
+        {
+          "id": "merge"
+        },
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true
+            },
+            "renameByName": {
+              "Value #A": "executions",
+              "Value #B": "failed",
+              "Value #C": "average (s)"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": 7,
+      "type": "row",
+      "title": "Where the time goes: db, http, storage, queue, and code (what no I/O span covers)",
+      "collapsed": false,
+      "gridPos": {
+        "x": 0,
+        "y": 14,
+        "w": 24,
+        "h": 1
+      },
+      "panels": []
+    },
+    {
+      "id": 8,
+      "type": "timeseries",
+      "title": "Time by category",
+      "description": "Seconds spent per category, summed over the selected flows (app.flow.time).",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 15,
+        "w": 12,
+        "h": 9
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum by (app_io_category) ((last_over_time(app_flow_time_seconds_sum{service_name=\"$service\", flow_name=~\"$flow\"}[$__interval]) - last_over_time(app_flow_time_seconds_sum{service_name=\"$service\", flow_name=~\"$flow\"}[$__interval] offset $__interval)) or last_over_time(app_flow_time_seconds_sum{service_name=\"$service\", flow_name=~\"$flow\"}[$__interval]))",
+          "legendFormat": "{{app_io_category}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "custom": {
+            "stacking": {
+              "mode": "normal"
+            },
+            "drawStyle": "bars",
+            "fillOpacity": 80
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "db"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "blue"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "http"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "orange"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "storage"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "purple"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "queue"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "yellow"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "code"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "green"
+                }
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 9,
+      "type": "piechart",
+      "title": "Share of time by category (range)",
+      "description": "",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 15,
+        "w": 6,
+        "h": 9
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum by (app_io_category) ((last_over_time(app_flow_time_seconds_sum{service_name=\"$service\", flow_name=~\"$flow\"}[$__range]) - last_over_time(app_flow_time_seconds_sum{service_name=\"$service\", flow_name=~\"$flow\"}[$__range] offset $__range)) or last_over_time(app_flow_time_seconds_sum{service_name=\"$service\", flow_name=~\"$flow\"}[$__range]))",
+          "legendFormat": "{{app_io_category}}",
+          "instant": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s"
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "db"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "blue"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "http"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "orange"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "storage"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "purple"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "queue"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "yellow"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "code"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "green"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ]
+        },
+        "pieType": "donut",
+        "legend": {
+          "displayMode": "table",
+          "placement": "right",
+          "values": [
+            "percent"
+          ]
+        }
+      }
+    },
+    {
+      "id": 10,
+      "type": "bargauge",
+      "title": "Average seconds per execution, by flow and category (range)",
+      "description": "",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 18,
+        "y": 15,
+        "w": 6,
+        "h": 9
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum by (flow_name, app_io_category) ((last_over_time(app_flow_time_seconds_sum{service_name=\"$service\", flow_name=~\"$flow\"}[$__range]) - last_over_time(app_flow_time_seconds_sum{service_name=\"$service\", flow_name=~\"$flow\"}[$__range] offset $__range)) or last_over_time(app_flow_time_seconds_sum{service_name=\"$service\", flow_name=~\"$flow\"}[$__range])) / on (flow_name) group_left sum by (flow_name) ((last_over_time(app_flow_duration_seconds_count{service_name=\"$service\", flow_name=~\"$flow\"}[$__range]) - last_over_time(app_flow_duration_seconds_count{service_name=\"$service\", flow_name=~\"$flow\"}[$__range] offset $__range)) or last_over_time(app_flow_duration_seconds_count{service_name=\"$service\", flow_name=~\"$flow\"}[$__range]))",
+          "legendFormat": "{{flow_name}} {{app_io_category}}",
+          "instant": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s"
+        },
+        "overrides": []
+      },
+      "options": {
+        "orientation": "horizontal",
+        "displayMode": "basic"
+      }
+    },
+    {
+      "id": 11,
+      "type": "row",
+      "title": "Find an execution: type its end2end id (or a prefix) above",
+      "collapsed": false,
+      "gridPos": {
+        "x": 0,
+        "y": 24,
+        "w": 24,
+        "h": 1
+      },
+      "panels": []
+    },
+    {
+      "id": 12,
+      "type": "table",
+      "title": "Traces",
+      "description": "Flow spans (one per execution); open one for its waterfall.",
+      "datasource": {
+        "type": "tempo",
+        "uid": "tempo"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 25,
+        "w": 12,
+        "h": 10
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "tempo",
+            "uid": "tempo"
+          },
+          "queryType": "traceql",
+          "tableType": "traces",
+          "limit": 50,
+          "query": "{resource.service.name=\"$service\" && span.flow.name=~\"$flow\" && span.app.end2end_id=~\"$end2end_id.*\"}"
+        }
+      ]
+    },
+    {
+      "id": 13,
+      "type": "table",
+      "title": "Failed flows",
+      "description": "",
+      "datasource": {
+        "type": "tempo",
+        "uid": "tempo"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 25,
+        "w": 12,
+        "h": 10
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "tempo",
+            "uid": "tempo"
+          },
+          "queryType": "traceql",
+          "tableType": "traces",
+          "limit": 50,
+          "query": "{resource.service.name=\"$service\" && span.flow.name=~\"$flow\" && span.app.end2end_id=~\"$end2end_id.*\" && status=error}"
+        }
+      ]
+    },
+    {
+      "id": 14,
+      "type": "logs",
+      "title": "Logs",
+      "description": "",
+      "datasource": {
+        "type": "loki",
+        "uid": "loki"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 35,
+        "w": 24,
+        "h": 12
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "expr": "{service_name=\"$service\"} | end2end_id=~\"$end2end_id.*\""
+        }
+      ],
+      "options": {
+        "showTime": true,
+        "wrapLogMessage": true,
+        "sortOrder": "Descending",
+        "enableLogDetails": true
+      }
+    }
+  ]
+}

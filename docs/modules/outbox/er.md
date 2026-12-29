@@ -9,6 +9,7 @@ erDiagram
         integer id PK
         string task_name
         jsonb payload
+        jsonb trace_context
         integer attempts
         text error "nullable"
         datetime run_at "nullable"

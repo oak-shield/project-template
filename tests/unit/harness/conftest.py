@@ -1,6 +1,7 @@
-"""A throwaway git repository shaped like this project (src/ + tests/unit/)."""
+"""Throwaway git repositories shaped like this project (src/ + tests/unit/)."""
 
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -97,6 +98,21 @@ def layered_repo(tmp_path: Path) -> Repo:
     return r
 
 
+@pytest.fixture
+def mutmut_repo(tmp_path: Path) -> Repo:
+    """Committed base: `double()` in the mutated path, pinned by a test that kills its mutants."""
+    r = Repo(tmp_path)
+    r.git("init", "-q", "-b", "main")
+    r.write("pyproject.toml", PYPROJECT)
+    for package in ("src", "src/app", "tests", "tests/unit"):
+        r.write(f"{package}/__init__.py", "")
+    r.write("src/app/calc.py", DOUBLE)
+    r.write("src/other.py", "def untouched() -> int:\n    return 1\n")
+    r.write("tests/unit/test_double.py", TEST_DOUBLE)
+    r.commit("base")
+    return r
+
+
 PRICE = "def price() -> int:\n    return {}\n"
 QUOTE = (
     "from src.modules.shop.infra.prices import price\n\n\n"
@@ -115,3 +131,14 @@ ROW_TEST = (
     "from src.modules.shop.infra.database.rows import row\n\n\n"
     'def test_row():\n    assert row() == {{"price": {}}}\n'
 )
+PYPROJECT = f"""\
+[tool.pytest.ini_options]
+pythonpath = ["."]
+
+[tool.mutmut]
+paths_to_mutate = "src/app/"
+runner = "{sys.executable} -m pytest tests/unit -x -q -p no:cacheprovider"
+tests_dir = "tests/unit/"
+"""
+DOUBLE = "def double(x: int) -> int:\n    return x * 2\n"
+TEST_DOUBLE = "from src.app.calc import double\n\n\ndef test_double():\n    assert double(2) == 4\n"

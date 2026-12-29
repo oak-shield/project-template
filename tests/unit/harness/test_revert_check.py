@@ -127,6 +127,20 @@ class TestCi:
 
         assert result.returncode == 0, result.stdout
 
+    def test_refactor_trailer_also_skips_changed_tests(self, repo: Repo) -> None:
+        # A refactor that moves code changes the tests' imports, and those tests pass on the
+        # old code too: the trailer declares it, as the local marker does.
+        base = repo.git("rev-parse", "HEAD").strip()
+        change_greeting(repo)
+        repo.write("tests/unit/test_weak.py", "def test_weak():\n    assert True\n")
+        repo.commit("move greeting\n\nRefactor: no behaviour change")
+
+        result = run(repo, "--ci", "--base", base)
+
+        assert result.returncode == 0, result.stdout
+        assert "revert check skipped" in result.stdout
+        assert "[TDD-001]" not in result.stdout
+
     def test_committed_weak_test_is_blocked(self, repo: Repo) -> None:
         base = repo.git("rev-parse", "HEAD").strip()
         change_greeting(repo)

@@ -3,6 +3,7 @@ from dependency_injector import containers, providers
 from src.config.settings import Settings
 from src.infra.database.session import create_session_factory, provide_async_engine
 from src.infra.database.unit_of_work import UnitOfWork
+from src.infra.observability.setup import provide_observability
 from src.infra.transports.blob_storage.adapters.gcp_storage import provide_gcp_storage_adapter
 from src.infra.transports.http.adapters.httpx import provide_httpx_transport
 from src.modules.example.container import ExampleContainer
@@ -18,6 +19,13 @@ class AppContainer(containers.DeclarativeContainer):
 
     config = providers.Singleton(Settings)
 
+    observability = providers.Resource(
+        provide_observability,
+        service_name=config.provided.OTEL_SERVICE_NAME,
+        environment=config.provided.ENVIRONMENT,
+        otlp_endpoint=config.provided.OTEL_EXPORTER_OTLP_ENDPOINT,
+    )
+
     engine = providers.Resource(
         provide_async_engine,
         database_url=config.provided.DATABASE_URL,
@@ -25,6 +33,7 @@ class AppContainer(containers.DeclarativeContainer):
         max_overflow=config.provided.DATABASE_MAX_OVERFLOW,
         pool_timeout=config.provided.DATABASE_POOL_TIMEOUT,
         pool_recycle=config.provided.DATABASE_POOL_RECYCLE,
+        echo=config.provided.DATABASE_ECHO,
     )
     session_factory = providers.Singleton(create_session_factory, engine=engine)
 
@@ -35,13 +44,9 @@ class AppContainer(containers.DeclarativeContainer):
         max_overflow=config.provided.DATABASE_MAX_OVERFLOW,
         pool_timeout=config.provided.DATABASE_POOL_TIMEOUT,
         pool_recycle=config.provided.DATABASE_POOL_RECYCLE,
+        echo=config.provided.DATABASE_ECHO,
     )
     read_session_factory = providers.Singleton(create_session_factory, engine=read_engine)
-
-    outbox = providers.Container(
-        OutboxContainer,
-        queue_url=config.provided.QUEUE_URL,
-    )
 
     httpx_transport = providers.Resource(provide_httpx_transport)
     blob_storage = providers.Resource(
@@ -52,6 +57,12 @@ class AppContainer(containers.DeclarativeContainer):
     uow = providers.Factory(
         UnitOfWork,
         session_factory=session_factory,
+    )
+
+    outbox = providers.Container(
+        OutboxContainer,
+        uow_provider=uow,
+        queue_url=config.provided.QUEUE_URL,
     )
 
     example = providers.Container(

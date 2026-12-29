@@ -55,12 +55,19 @@ def _use_case_classes(path: Path) -> list[str]:
     ]
 
 
+def _diagram_stem(relative: Path) -> str:
+    """Diagram name for a file under application/: its use case package (UC-007), so
+    `create_note/use_case.py` -> `create_note`; any other file keeps its own stem."""
+    stem = relative.with_suffix("")
+    return (stem.parent if stem.name == "use_case" else stem).as_posix()
+
+
 def use_cases(root: Path, module: str) -> list[tuple[str, str]]:
-    """(file stem relative to application/, class name) for every use case of `module`."""
+    """(diagram stem, class name) for every use case of `module`."""
     application = root / "src/modules" / module / "application"
     found: list[tuple[str, str]] = []
     for path in sorted(application.rglob("*.py")) if application.is_dir() else []:
-        stem = path.relative_to(application).with_suffix("").as_posix()
+        stem = _diagram_stem(path.relative_to(application))
         found += [(stem, name) for name in _use_case_classes(path)]
     return found
 
@@ -222,7 +229,7 @@ def diff_check(root: Path, base: str, ci: bool, strict: bool = False) -> tuple[i
         if not path.endswith(".py") or not (root / path).is_file():
             continue
         module = parts[2]
-        stem = Path(*parts[4:]).with_suffix("").as_posix()
+        stem = _diagram_stem(Path(*parts[4:]))
         if not _use_case_classes(root / path):
             continue
         doc = sequence_path(root, module, stem).relative_to(root).as_posix()

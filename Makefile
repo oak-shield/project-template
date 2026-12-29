@@ -1,5 +1,5 @@
-.PHONY: migrate migrate-test migration migration-test downgrade downgrade-test \
-	lint format typecheck arch test-unit test-integration revert-check docs-check test check drift docs mutation harness
+.PHONY: steering migrate migrate-test migration migration-test downgrade downgrade-test \
+	lint format typecheck arch test-unit test-integration revert-check docs-check mutation-diff test check drift docs dashboard mutation harness
 
 # Harness map (which controls are guides, which are sensors): docs/harness.md, `make harness`.
 
@@ -21,9 +21,11 @@ arch:
 test-unit:
 	uv run pytest tests/unit -q
 
-# Needs `docker compose up -d`
+# Needs `docker compose up -d`. When green, stamps the code it tested: the agent's git commit /
+# push need that stamp (INT-001, hook integration_guard.py).
 test-integration:
 	uv run pytest tests/integration tests/e2e -q
+	uv run python scripts/integration_stamp.py write
 
 check: lint typecheck arch test-unit
 
@@ -35,11 +37,20 @@ revert-check:
 docs-check:
 	uv run python scripts/docs.py diff
 
+# MUT-001: mutants of the changed lines in the mutated paths that the unit tests don't kill
+# (uncommitted changes vs HEAD; CI: the PR vs its base). Informative; works on a copy of the tree.
+mutation-diff:
+	uv run python scripts/mutation_diff.py
+
 # ---- SENSORS · continuous (feedback, weekly CI, informative) ----------------
 
 drift:
 	uv run vulture src --min-confidence 80
 	uv run deptry src alembic
+
+# Open harness incidents, oldest first; STALE past 30 days (docs/steering.md).
+steering:
+	uv run python scripts/steering.py triage
 
 # Mutates files in place (restored afterwards): run on a clean tree, never in parallel.
 mutation:
@@ -51,6 +62,10 @@ mutation:
 # Generate the ER diagrams (docs/modules/<m>/er.md) and the README index (ARCH-DOC-003).
 docs:
 	uv run python scripts/docs.py generate
+
+# Generate the Grafana dashboard of the flows (observability/grafana/dashboards/flows.json).
+dashboard:
+	uv run python scripts/grafana_dashboard.py
 
 format:
 	uv run ruff check --fix .
